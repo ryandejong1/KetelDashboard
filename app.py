@@ -193,6 +193,13 @@ keuze = st.sidebar.selectbox("Scenario", list(km.PRESETS) + ["Eigen instelling"]
 basis = km.PRESETS.get(keuze, km.PRESETS["2 · Min 3 + balans (17 tafels / 8 u)"])
 eigen = keuze == "Eigen instelling"
 groei = st.sidebar.slider("Groei van de vraag (%)", 0, 50, 0, step=5) / 100
+MAANDEN = [m["maand"] for m in data.maanden]
+MAAND_LABEL = {m: f"{km.MAANDNAAM[m.month]} {m.year}" for m in MAANDEN}
+maand_keuze = st.sidebar.selectbox(
+    "Maand", ["Hele jaar"] + MAANDEN, index=0,
+    format_func=lambda m: m if isinstance(m, str) else MAAND_LABEL[m],
+    help="Sep en okt 2026: de simulatie per lading. Andere maanden: de twin per maand "
+         "(de simulatiecijfers blijven dan sep-okt).")
 
 with st.sidebar.expander("1 · Startregel van de ketel", expanded=eigen):
     min_t = st.slider("Minimum tafels van één houtsoort (harde voorwaarde)", 1, 12,
@@ -229,16 +236,33 @@ else:
 nu_sc = replace(km.PRESETS["0 · Zoals nu"], groei=groei)
 u = run(data, sc)
 u_nu = run(data, nu_sc)
-k, k_nu = u.kpi(), u_nu.kpi()
+k_vol, k_nu_vol = u.kpi(), u_nu.kpi()          # hele simulatie (sep-okt): voor de jaar-twin
+gekozen = None if isinstance(maand_keuze, str) else maand_keuze
+sim_maand = gekozen.month if gekozen is not None and gekozen.month in (9, 10) and gekozen.year == 2026 else None
+k, k_nu = u.kpi(sim_maand), u_nu.kpi(sim_maand)
+periode = {9: "sep 2026", 10: "okt 2026"}.get(sim_maand, "sep-okt")
+
+
+def alleen_maand(uit, m):
+    """kopie van een simulatie-uitkomst met alleen maand m (None = alles)"""
+    if m is None:
+        return uit
+    return km.Uitkomst(uit.scenario,
+                       ladingen=[l for l in uit.ladingen if l["start"].month == m],
+                       partijen=[p for p in uit.partijen if p["start"].month == m],
+                       rij_per_dag=[r for r in uit.rij_per_dag if r[0].month == m])
+
+
+u_toon, u_nu_toon = alleen_maand(u, sim_maand), alleen_maand(u_nu, sim_maand)
 
 uurloon = data.salaris_operator / (40 * 52 / 12) * 1.3
 kosten_ow_uur = uurloon * (1 + toeslag)
 kosten_extra = km.kosten_fte(data.salaris_operator, extra_fte) + inval * 12 * uurloon \
     + overwerk_u * 12 * kosten_ow_uur
-jaar = km.jaar_twin(data, k["vulgraad"], groei, extra_fte=extra_fte,
+jaar = km.jaar_twin(data, k_vol["vulgraad"], groei, extra_fte=extra_fte,
                     overwerk_uren=overwerk_u, inval_uren=inval)
-jaar_nu = km.jaar_twin(data, k_nu["vulgraad"], groei)
-jaar_nu_ploeg = km.jaar_twin(data, k_nu["vulgraad"], groei)  # zonder maatregelen voor mensen
+jaar_nu = km.jaar_twin(data, k_nu_vol["vulgraad"], groei)
+jaar_nu_ploeg = km.jaar_twin(data, k_nu_vol["vulgraad"], groei)  # zonder maatregelen voor mensen
 
 besparing = k_nu["ladingen"] - k["ladingen"]
 jaar_lad_nu = sum(r["ladingen"] for r in jaar_nu)
@@ -266,7 +290,8 @@ st.markdown(f"""
   <div class="chips"><span class="chip">minimaal {sc.min_tafels} tafels per houtsoort</span>
   <span class="chip">start bij {sc.doel_tafels} tafels</span>
   <span class="chip">{'max ' + f'{sc.max_wacht:g}' + ' werk-uur wachten' if sc.max_wacht else 'geen wachtgrens'}</span>
-  <span class="chip">groei {groei:.0%}</span></div>
+  <span class="chip">groei {groei:.0%}</span>
+  <span class="chip">{'hele jaar' if gekozen is None else MAAND_LABEL[gekozen]}</span></div>
 </div>
 """, unsafe_allow_html=True)
 
@@ -276,7 +301,7 @@ t_adv, t_vgl, t_dag, t_jaar, t_opt, t_groei, t_uitleg = st.tabs(
 # ------------------------------------------------------------------ advies
 with t_adv:
     st.markdown('<div class="kpis">' + "".join([
-        kpi("Ladingen sep-okt", f"{k['ladingen']}", f"{k_nu['ladingen']}", k['ladingen'] - k_nu['ladingen']),
+        kpi(f"Ladingen {periode}", f"{k['ladingen']}", f"{k_nu['ladingen']}", k['ladingen'] - k_nu['ladingen']),
         kpi("Vulgraad", f"{k['vulgraad']:.0%}", f"{k_nu['vulgraad']:.0%}",
             round((k['vulgraad'] - k_nu['vulgraad']) * 100), lager_is_beter=False, eenheid=" pt"),
         kpi("Gem. wachten ketel", f"{k['wachten_gem']:.1f} u".replace(".", ","), f"{k_nu['wachten_gem']:.1f} u".replace(".", ","),
@@ -286,6 +311,24 @@ with t_adv:
         kpi("Rij ketel, drukste avond", f"{k['m2_max']:.0f} m²", f"{k_nu['m2_max']:.0f} m²",
             k['m2_max'] - k_nu['m2_max'], eenheid=" m²"),
     ]) + "</div>", unsafe_allow_html=True)
+
+    if gekozen is not None:
+        mi = MAANDEN.index(gekozen)
+        r, r0 = jaar[mi], jaar_nu[mi]
+        st.markdown(f'<div class="sectie">{MAAND_LABEL[gekozen]} in de twin</div>', unsafe_allow_html=True)
+        st.markdown('<div class="kpis">' + "".join([
+            kpi("Tafels", f"{r['tafels']:.0f}", f"{r0['tafels']:.0f}", 0),
+            kpi("Ladingen", f"{r['ladingen']:.0f}", f"{r0['ladingen']:.0f}", round(r['ladingen'] - r0['ladingen'])),
+            kpi("Bezetting ketel", f"{r['rho_ketel']:.0%}", f"{r0['rho_ketel']:.0%}",
+                round((r['rho_ketel'] - r0['rho_ketel']) * 100), eenheid=" pt"),
+            kpi("Bezetting ploeg", f"{r['rho_ploeg']:.0%}", f"{r0['rho_ploeg']:.0%}",
+                round((r['rho_ploeg'] - r0['rho_ploeg']) * 100), eenheid=" pt"),
+            kpi("Energie ketel", eur(r['energie_eur']), eur(r0['energie_eur']),
+                round(r['energie_eur'] - r0['energie_eur'])),
+        ]) + "</div>", unsafe_allow_html=True)
+        if sim_maand is None:
+            st.info("Voor deze maand is er geen eventlog. De kaartjes hierboven (ladingen, wachten, rij) "
+                    "komen uit de simulatie van sep-okt 2026; deze rij komt uit de twin.")
 
     c1, c2, c3 = st.columns(3)
     regel = (f"Start pas bij minimaal <b>{sc.min_tafels} tafels</b> van één houtsoort, meteen bij "
@@ -303,14 +346,15 @@ with t_adv:
                       "oranje"), unsafe_allow_html=True)
 
     st.markdown('<div class="sectie">Bezetting per maand: de ketel zakt, de ploeg niet</div>', unsafe_allow_html=True)
-    st.pyplot(fg.fig_jaar(jaar_nu, jaar, titel="", figsize=(13, 3.8)), use_container_width=True)
+    st.pyplot(fg.fig_jaar(jaar_nu, jaar, titel="", figsize=(13, 3.8),
+                          markeer=None if gekozen is None else MAANDEN.index(gekozen)), use_container_width=True)
     a, b = st.columns(2)
     with a:
         st.markdown('<div class="sectie">Minder, vollere ladingen</div>', unsafe_allow_html=True)
-        st.pyplot(fg.fig_ladingen(u, titel="", figsize=(6.4, 3.4)), use_container_width=True)
+        st.pyplot(fg.fig_ladingen(u_toon, titel="", figsize=(6.4, 3.4)), use_container_width=True)
     with b:
         st.markdown('<div class="sectie">De rij past ruim in het vak</div>', unsafe_allow_html=True)
-        st.pyplot(fg.fig_rij([("zoals nu", u_nu, fg.GRIJS), ("scenario", u, fg.ACCENT)], titel="", vak=vak, figsize=(6.4, 3.4)),
+        st.pyplot(fg.fig_rij([("zoals nu", u_nu_toon, fg.GRIJS), ("scenario", u_toon, fg.ACCENT)], titel="", vak=vak, figsize=(6.4, 3.4)),
                   use_container_width=True)
     if k["niet_gestart"] > 1 or k["wachten_max"] > 40:
         st.warning("Let op: met deze regel blijven kleine partijen lang liggen "
@@ -321,13 +365,14 @@ with t_vgl:
     st.subheader("Alle scenario's bij dezelfde groei")
     tabel = []
     for naam, p in list(km.PRESETS.items()) + ([("Eigen instelling", sc)] if eigen else []):
-        kk = run(data, replace(p, groei=groei)).kpi()
-        jj = km.jaar_twin(data, kk["vulgraad"], groei)
+        uu = run(data, replace(p, groei=groei))
+        kk = uu.kpi(sim_maand)
+        jj = km.jaar_twin(data, uu.kpi()["vulgraad"], groei)
         tabel.append({"naam": naam, **kk,
                       "energie_jaar": sum(r["ladingen"] for r in jj) * km.ENERGIE_PER_LADING,
                       "rho_ketel_piek": max(r["rho_ketel"] for r in jj)})
     df = pd.DataFrame([{
-        "Scenario": r["naam"], "Ladingen sep-okt": r["ladingen"],
+        "Scenario": r["naam"], f"Ladingen {periode}": r["ladingen"],
         "Vulgraad": f"{r['vulgraad']:.0%}", "Partijen per lading": round(r["partijen_per_lading"], 2),
         "Gem. wachten (werk-u)": round(r["wachten_gem"], 1), "Langste wachten (werk-u)": round(r["wachten_max"], 1),
         "Rij ketel gem. (m²)": round(r["m2_gem"], 1), "Rij ketel max (m²)": round(r["m2_max"], 0),
@@ -335,7 +380,7 @@ with t_vgl:
     } for r in tabel])
     st.dataframe(df, hide_index=True, use_container_width=True)
     a, b = st.columns(2)
-    a.pyplot(fg.fig_scenarios(tabel, "ladingen", "Ladingen in sep-okt", gekozen=sc.naam))
+    a.pyplot(fg.fig_scenarios(tabel, "ladingen", f"Ladingen in {periode}", gekozen=sc.naam))
     b.pyplot(fg.fig_scenarios(tabel, "wachten_gem", "Gemiddeld wachten voor de ketel",
                               " werk-u", "{:.1f}", gekozen=sc.naam))
     a, b = st.columns(2)
@@ -346,14 +391,14 @@ with t_vgl:
 # ------------------------------------------------------------------ per dag
 with t_dag:
     st.subheader(f"{k['ladingen']} ladingen, gemiddeld {k['vulgraad'] * 24:.1f} van de 24 plekken gevuld")
-    st.pyplot(fg.fig_ladingen(u))
-    st.pyplot(fg.fig_rij([("zoals nu", u_nu, fg.GRIJS), (sc.naam, u, fg.ACCENT)], vak=vak))
+    st.pyplot(fg.fig_ladingen(u_toon))
+    st.pyplot(fg.fig_rij([("zoals nu", u_nu_toon, fg.GRIJS), (sc.naam, u_toon, fg.ACCENT)], vak=vak))
     with st.expander("Wachttijd per partij"):
         st.dataframe(pd.DataFrame([{
             "Partij": p["nr"], "Houtsoort": km.HOUTSOORT[p["hout"]], "Tafels": p["tafels"],
             "Klaar voor ketel": p["aankomst"].strftime("%d-%m %H:%M"),
             "In de ketel": p["start"].strftime("%d-%m %H:%M"), "Wachten (werk-u)": round(p["wachten"], 1)}
-            for p in sorted(u.partijen, key=lambda p: -p["wachten"])]),
+            for p in sorted(u_toon.partijen, key=lambda p: -p["wachten"])]),
             hide_index=True, use_container_width=True)
 
 # ------------------------------------------------------------------ jaar
@@ -361,7 +406,7 @@ with t_jaar:
     piek = max(jaar, key=lambda r: r["rho_ploeg"])
     st.subheader(f"De ploeg is het knelpunt: {piek['label']} {piek['rho_ploeg']:.0%}, "
                  f"de ketel zelf hoogstens {max(r['rho_ketel'] for r in jaar):.0%}")
-    st.pyplot(fg.fig_jaar(jaar_nu, jaar))
+    st.pyplot(fg.fig_jaar(jaar_nu, jaar, markeer=None if gekozen is None else MAANDEN.index(gekozen)))
     rows = []
     for r, r0 in zip(jaar, jaar_nu_ploeg):
         tekort = max(0.0, r0["ploeg_werk"] - r0["ploeg_beschikbaar"])
@@ -406,8 +451,8 @@ with t_groei:
     st.subheader("Bij groei houdt de nieuwe regel de ketel langer uit de rij")
     rijen = []
     for g in [0, .1, .2, .3, .4, .5]:
-        a1 = run(data, replace(nu_sc, groei=g)).kpi()
-        b1 = run(data, replace(sc, groei=g)).kpi()
+        a1 = run(data, replace(nu_sc, groei=g)).kpi(sim_maand)
+        b1 = run(data, replace(sc, groei=g)).kpi(sim_maand)
         rijen.append({"groei": g, "nu_ladingen": a1["ladingen"], "sc_ladingen": b1["ladingen"],
                       "nu_wachten": a1["wachten_gem"], "sc_wachten": b1["wachten_gem"],
                       "nu_m2": a1["m2_max"], "sc_m2": b1["m2_max"],

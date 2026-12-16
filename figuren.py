@@ -95,7 +95,7 @@ def fig_rij(uitkomsten, titel="Rij ketel aan het eind van de dag (m²)", vak=VAK
     return fig
 
 
-def fig_jaar(rijen_ketel_nu, rijen, titel="Bezetting per maand", figsize=(9, 3.6)):
+def fig_jaar(rijen_ketel_nu, rijen, titel="Bezetting per maand", figsize=(9, 3.6), markeer=None):
     """lijnen: ketel nu, ketel scenario, ploeg scenario"""
     fig, ax = plt.subplots(figsize=figsize)
     x = [r["label"] for r in rijen]
@@ -111,6 +111,8 @@ def fig_jaar(rijen_ketel_nu, rijen, titel="Bezetting per maand", figsize=(9, 3.6
     for y, t in ((85, "85% norm"), (100, "100% vast")):
         ax.axhline(y, color=TEKST2, lw=1, ls="--")
         ax.text(len(x) - 3.6, y + 1.5, t, va="bottom", ha="left", color=TEKST2, fontsize=9)
+    if markeer is not None:
+        ax.axvspan(markeer - 0.45, markeer + 0.45, color="#f47230", alpha=0.10, lw=0)
     ax.set_ylabel("bezetting ρ (%)")
     ax.legend(loc="upper center", ncol=3, bbox_to_anchor=(0.5, 1.13))
     if titel:
