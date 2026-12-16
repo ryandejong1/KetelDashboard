@@ -93,11 +93,43 @@ h1, h2, h3 {letter-spacing: -0.01em;}
 .stTabs [data-baseweb="tab"] {height: 44px; padding: 0 16px; border-radius: 10px 10px 0 0;
        font-weight: 600;}
 .stTabs [aria-selected="true"] {background: #eef5fd;}
-[data-testid="stSidebar"] {background: #f6f8fb;}
-[data-testid="stSidebar"] *, [data-testid="stSidebar"] label, [data-testid="stSidebar"] p,
-[data-testid="stSidebar"] span, [data-testid="stSidebar"] h1 {color: #191919 !important;}
-[data-testid="stSidebar"] [data-testid="stCaptionContainer"] * {color: #555 !important;}
-[data-testid="stSidebar"] h1 {font-size: 1.3rem;}
+/* altijd licht, ook als de computer in donkere modus staat */
+.stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {background: #ffffff !important;}
+[data-testid="stAppViewContainer"] .main p, [data-testid="stAppViewContainer"] .main li,
+[data-testid="stAppViewContainer"] .main h2, [data-testid="stAppViewContainer"] .main h3,
+[data-testid="stMarkdownContainer"] {color: #191919;}
+.stTabs [data-baseweb="tab"] p {color: #191919;}
+.stTabs [aria-selected="true"] p {color: #f47230;}
+.stTabs [data-baseweb="tab-highlight"] {background-color: #f47230;}
+/* zijbalk: donkerblauw met witte tekst */
+[data-testid="stSidebar"], [data-testid="stSidebar"] > div {background: #123a6b !important;}
+[data-testid="stSidebar"] h1, [data-testid="stSidebar"] p, [data-testid="stSidebar"] label,
+[data-testid="stSidebar"] span, [data-testid="stSidebar"] summary,
+[data-testid="stSidebar"] [data-testid="stCaptionContainer"] {color: #ffffff !important;}
+[data-testid="stSidebar"] [data-testid="stCaptionContainer"] p {color: #cfe0f5 !important;}
+[data-testid="stSidebar"] [data-testid="stExpander"] {border: 1px solid rgba(255,255,255,.25);
+       border-radius: 10px; background: rgba(255,255,255,.06);}
+[data-testid="stSidebar"] [data-testid="stExpander"] details {background: transparent !important;}
+[data-testid="stSidebar"] svg {fill: #ffffff;}
+/* invulvelden in de zijbalk: wit met donkere tekst */
+[data-testid="stSidebar"] [data-baseweb="select"] > div,
+[data-testid="stSidebar"] [data-baseweb="input"] > div,
+[data-testid="stSidebar"] input {background: #ffffff !important; color: #191919 !important;}
+[data-testid="stSidebar"] [data-baseweb="select"] span,
+[data-testid="stSidebar"] [data-baseweb="select"] div,
+[data-testid="stSidebar"] input {color: #191919 !important;}
+[data-testid="stSidebar"] [data-baseweb="select"] svg {fill: #191919;}
+[data-testid="stSidebar"] [data-baseweb="tag"] {background: #f47230 !important;}
+[data-testid="stSidebar"] [data-baseweb="tag"] span {color: #ffffff !important;}
+/* gekozen knoppen: oranje */
+[data-testid="stSidebar"] [role="slider"] {background: #f47230 !important; border-color: #ffffff !important;
+       box-shadow: 0 0 0 3px rgba(244,114,48,.35) !important;}
+[data-testid="stSidebar"] [data-testid="stSliderThumbValue"],
+[data-testid="stSidebar"] [data-testid="stThumbValue"] {color: #ffd2b8 !important; font-weight: 700;}
+[data-testid="stSidebar"] [data-testid="stTickBarMin"],
+[data-testid="stSidebar"] [data-testid="stTickBarMax"] {color: #cfe0f5 !important;}
+[data-testid="stSidebar"] [data-testid="stCheckbox"] label span:first-child {border-color: #ffffff;}
+[data-testid="stSidebar"] button {color: #191919 !important;}
 @media (max-width: 1100px) {.kpis {grid-template-columns: repeat(2, 1fr);}}
 </style>
 """, unsafe_allow_html=True)
