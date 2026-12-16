@@ -171,3 +171,155 @@ def fig_groei(rijen, titel="Wat doet groei met de ketel?"):
     fig.suptitle(titel, x=0.01, ha="left", fontweight="bold", color=TEKST)
     fig.tight_layout()
     return fig
+
+
+# ---------------------------------------------------------------- nieuw (versie 2)
+def fig_validatie(rijen, titel="Simulatie tegenover de echte data (sep-okt 2026)"):
+    """afwijking per maat, met een band van ±10%"""
+    fig, ax = plt.subplots(figsize=(9, 0.48 * len(rijen) + 1.2))
+    y = list(range(len(rijen)))[::-1]
+    afw = [r["afwijking"] * 100 for r in rijen]
+    ax.axvspan(-10, 10, color="#00b894", alpha=0.10, lw=0)
+    ax.axvline(0, color=TEKST2, lw=1)
+    kleuren = [ACCENT if abs(a) <= 10 else "#f47230" for a in afw]
+    ax.barh(y, afw, color=kleuren, height=0.55)
+    for yi, r, a in zip(y, rijen, afw):
+        lab = f'  data {r["fmt"].format(r["data"])} · sim {r["fmt"].format(r["simulatie"])}  ({a:+.0f}%)'
+        ax.text(max(a, 0) + 0.5, yi, lab, va="center", fontsize=8.5, color=TEKST)
+    ax.set_yticks(y, [r["maat"] for r in rijen])
+    lim = max(30, max(abs(a) for a in afw) * 1.2)
+    ax.set_xlim(-lim, lim * 2.2)
+    ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:+.0f}%"))
+    ax.grid(axis="y", visible=False)
+    ax.text(0, len(rijen) - 0.35, "groen vlak = binnen ±10%", color="#0b7a55", fontsize=8.5, ha="center")
+    ax.set_title(titel)
+    fig.tight_layout()
+    return fig
+
+
+def fig_klopt_stations(klopt, titel="Excel-twin: wachten per station (formule tegenover eventlog)"):
+    fig, ax = plt.subplots(figsize=(9, 3.2))
+    st_ = [k["station"] for k in klopt]
+    x = range(len(st_))
+    ax.bar([i - 0.2 for i in x], [k["twin"] for k in klopt], width=0.38, color=GRIJS, label="Excel-twin (formule)")
+    ax.bar([i + 0.2 for i in x], [k["eventlog"] for k in klopt], width=0.38, color=ACCENT, label="Eventlog (gemeten)")
+    for i, k in zip(x, klopt):
+        ax.text(i - 0.2, k["twin"], f"{k['twin']:.1f}", ha="center", va="bottom", fontsize=8)
+        ax.text(i + 0.2, k["eventlog"], f"{k['eventlog']:.1f}", ha="center", va="bottom", fontsize=8)
+    ax.set_xticks(list(x), st_)
+    ax.set_ylabel("wachten (werk-uren)")
+    ax.legend(loc="upper right")
+    ax.grid(axis="x", visible=False)
+    ax.set_title(titel)
+    fig.tight_layout()
+    return fig
+
+
+def fig_kosten_groei(rijen, titel="Wat kost het om de ketelploeg rond te krijgen?"):
+    """doorgetrokken = haalbaar, stippel = meer overwerk nodig dan de grens"""
+    fig, ax = plt.subplots(figsize=(9, 3.6))
+    g = [r["groei"] * 100 for r in rijen]
+    reeksen = [("Alleen overwerk", "overwerk", "#f47230"),
+               ("½ extra operator + overwerk", "half", "#00b894"),
+               ("1 extra operator + overwerk", "heel", ACCENT)]
+    for naam, kol, kl in reeksen:
+        y = [r[kol] / 1000 for r in rijen]
+        ok = [r[f"{kol}_ok"] for r in rijen]
+        ax.plot(g, y, color=kl, lw=1.4, ls=":", alpha=0.7)
+        ys = [v if o else None for v, o in zip(y, ok)]
+        ax.plot(g, [v if v is not None else float("nan") for v in ys], color=kl, lw=2.4, marker="o", ms=4,
+                label=naam)
+    om = next((r for r in rijen if not r["overwerk_ok"]), None)
+    ax.set_ylim(0, max(r["heel"] for r in rijen) / 1000 * 1.25)
+    if om:
+        ax.axvline(om["groei"] * 100, color=TEKST2, lw=1, ls="--")
+        ax.text(om["groei"] * 100, ax.get_ylim()[1] * 0.97, f"  vanaf +{om['groei'] * 100:.0f}%: overwerk alleen\n  niet meer vol te houden",
+                color=TEKST, fontsize=8.5, va="top")
+    ax.set_xlabel("groei van de vraag (%)")
+    ax.set_ylabel("kosten per jaar (k€)")
+    ax.legend(loc="lower right")
+    if titel:
+        ax.set_title(titel)
+    fig.tight_layout()
+    return fig
+
+
+def fig_tornado(rijen, basis, eenheid, titel):
+    """rijen: (parameter, waarde_laag, waarde_hoog, label_laag, label_hoog)"""
+    rijen = sorted(rijen, key=lambda r: abs(r[2] - r[1]))
+    fig, ax = plt.subplots(figsize=(9, 0.55 * len(rijen) + 1.3))
+    for i, (naam, lo, hi, llo, lhi) in enumerate(rijen):
+        ax.barh(i, lo - basis, left=basis, color="#00b894" if lo < basis else "#f47230", height=0.55)
+        ax.barh(i, hi - basis, left=basis, color="#00b894" if hi < basis else "#f47230", height=0.55)
+        if (lo - basis) * (hi - basis) >= 0:     # beide kanten dezelfde kant op (of één gelijk)
+            v = lo if abs(lo - basis) > abs(hi - basis) else hi
+            ha = "right" if v < basis else "left"
+            ax.text(v, i, f" laag: {llo} · hoog: {lhi} ", va="center", ha=ha, fontsize=8, color=TEKST2)
+        else:
+            for v, lab in ((lo, llo), (hi, lhi)):
+                ha = "right" if v < basis else "left"
+                ax.text(v, i, f" {lab} ", va="center", ha=ha, fontsize=8, color=TEKST2)
+    ax.axvline(basis, color=TEKST, lw=1.2)
+    ax.set_yticks(range(len(rijen)), [r[0] for r in rijen])
+    ax.grid(axis="y", visible=False)
+    lo_all = min(min(r[1], r[2]) for r in rijen + [(0, basis, basis, 0, 0)])
+    hi_all = max(max(r[1], r[2]) for r in rijen + [(0, basis, basis, 0, 0)])
+    pad = (hi_all - lo_all) * 0.35 or 1
+    ax.set_xlim(lo_all - pad, hi_all + pad)
+    bt = f"{basis:,.0f}" if abs(basis) >= 100 else f"{basis:,.1f}"
+    ax.set_xlabel(f"{eenheid} (lijn = huidige instelling: {bt})".replace(",", "X").replace(".", ",").replace("X", "."))
+    ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(
+        lambda v, _: (f"{v:,.0f}" if abs(basis) >= 100 else f"{v:g}").replace(",", ".")))
+    ax.set_title(titel)
+    fig.tight_layout()
+    return fig
+
+
+def fig_bandbreedte(rijen, kol, ylabel, titel):
+    """rijen: per groei dicts met nu_/sc_ + _min/_gem/_max"""
+    fig, ax = plt.subplots(figsize=(4.6, 3.2))
+    g = [r["groei"] * 100 for r in rijen]
+    for pre, kleur, naam in (("nu", GRIJS, "zoals nu"), ("sc", ACCENT, "scenario")):
+        ax.fill_between(g, [r[f"{pre}_{kol}_min"] for r in rijen], [r[f"{pre}_{kol}_max"] for r in rijen],
+                        color=kleur, alpha=0.18, lw=0)
+        ax.plot(g, [r[f"{pre}_{kol}_gem"] for r in rijen], color=kleur, lw=2, marker="o", ms=4, label=naam)
+    ax.set_xlabel("groei (%)")
+    ax.set_ylabel(ylabel)
+    ax.set_ylim(0, None)
+    ax.legend(loc="upper left")
+    ax.set_title(titel, fontsize=10)
+    fig.tight_layout()
+    return fig
+
+
+def fig_dag(uitkomst, i, sc, vak=VAK_RIJ_KETEL):
+    """dag i: links de rij per houtsoort, rechts het verloop van Rij ketel met een cursor"""
+    r = uitkomst.rij_per_dag[i]
+    fig, (a, b) = plt.subplots(1, 2, figsize=(10, 3.4), gridspec_kw={"width_ratios": [1, 1.6]})
+    hs = list(HOUTSOORT)
+    a.bar([HOUTSOORT[h] for h in hs], [r[3][h] for h in hs], color=[HOUT_KLEUR[h] for h in hs], width=0.6)
+    for j, h in enumerate(hs):
+        a.text(j, r[3][h], f"{r[3][h]}", ha="center", va="bottom", fontsize=9, color=TEKST)
+    a.axhline(sc.min_tafels, color=TEKST2, ls=":", lw=1)
+    a.axhline(sc.doel_tafels, color=TEKST2, ls="--", lw=1)
+    a.text(2.45, sc.min_tafels, f" min {sc.min_tafels}", va="center", fontsize=8, color=TEKST2)
+    a.text(2.45, sc.doel_tafels, f" start {sc.doel_tafels}", va="center", fontsize=8, color=TEKST2)
+    a.set_ylim(0, max(26, max(r[3].values()) + 3))
+    a.set_ylabel("tafels in Rij ketel (15:30)")
+    a.grid(axis="x", visible=False)
+    a.set_title(f"{r[0]:%a %d-%m}".replace("Mon", "ma").replace("Tue", "di").replace("Wed", "wo")
+                .replace("Thu", "do").replace("Fri", "vr"), fontsize=11)
+    d = [x[0] for x in uitkomst.rij_per_dag]
+    b.plot(d, [x[1] for x in uitkomst.rij_per_dag], color=GRIJS, lw=1.5)
+    b.plot(d[: i + 1], [x[1] for x in uitkomst.rij_per_dag[: i + 1]], color=ACCENT, lw=2)
+    b.scatter([r[0]], [r[1]], color="#f47230", s=50, zorder=5)
+    b.axhline(vak, color=TEKST2, ls="--", lw=1)
+    b.set_ylim(0, max(vak * 1.1, max(x[1] for x in uitkomst.rij_per_dag) * 1.1))
+    b.set_ylabel("Rij ketel (m²)")
+    b.xaxis.set_major_formatter(mdates.DateFormatter("%d-%m"))
+    lad = r[4]
+    tekst = "ladingen vandaag: " + (", ".join(f"{l['start']:%H:%M} {HOUTSOORT[l['hout']]} {l['tafels']}"
+                                              for l in lad) if lad else "geen")
+    b.set_title(tekst, fontsize=9.5, loc="left")
+    fig.tight_layout()
+    return fig

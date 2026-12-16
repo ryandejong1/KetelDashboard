@@ -54,6 +54,10 @@ class Data:
     echte_ladingen: list      # (start, houtsoort, tafels, partijen)
     maanden: list             # per maand: dict met twin-getallen ketel en ploeg
     salaris_operator: float   # bruto maandsalaris operator ketel (MW06)
+    echte_start: dict = field(default_factory=dict)   # partij -> echte ketelstart (eventlog)
+    vloer_ketel: list = field(default_factory=list)   # (datum, m2) Rij ketel einde dag (D_Vloer)
+    orders: list = field(default_factory=list)        # klantorders sep-okt (D_Klantorders)
+    klopt_het: list = field(default_factory=list)     # blad KloptHet deel A (twin vs eventlog per station)
 
 
 def _rows(wb, naam):
@@ -81,10 +85,12 @@ def lees_data(pad: str) -> Data:
             continue
         per.setdefault(r[I["Ordernr"]], {})[r[I["Stap (schoon)"]]] = r
     partijen = []
+    echte_start = {}
     for nr, stappen in per.items():
         if "Ketel" not in stappen:
             continue
         k = stappen["Ketel"]
+        echte_start[nr] = k[I["Start"]]
         code = k[I["StockCode"]]
         groep, hout = code[:2], code[-2:]
         n = int(k[I["Aantal_in"]])
@@ -120,12 +126,30 @@ def lees_data(pad: str) -> Data:
             maanden[r[0]].update(werkdagen=r[2], ziek=r[5], vakantie=r[6],
                                  gewerkt_logboek=r[9])
 
+    vloer = []
+    for r in wb["D_Vloer"].iter_rows(min_row=2, values_only=True):
+        if r[1] == "Rij ketel" and isinstance(r[0], datetime):
+            vloer.append((r[0].date(), float(r[2] or 0)))
+
+    h, rows = _rows(wb, "D_Klantorders")
+    I = {c: i for i, c in enumerate(h)}
+    orders = [{"nr": r[I["Ordernr"]], "code": r[I["StockCode"]], "aantal": r[I["Aantal"]],
+               "besteld": r[I["Besteld"]], "beloofd": r[I["Beloofd"]], "geleverd": r[I["Geleverd"]],
+               "uit_voorraad": r[I["Direct uit voorraad?"]] == 1, "op_tijd": r[I["Op tijd?"]] == 1}
+              for r in rows if r[0]]
+
+    klopt = []
+    for r in wb["KloptHet"].iter_rows(min_row=6, max_row=11, values_only=True):
+        if r[1] and isinstance(r[4], (int, float)) and isinstance(r[7], (int, float)):
+            klopt.append({"station": r[1], "twin": float(r[4]), "eventlog": float(r[7])})
+
     sal = 2755.0
     h, rows = _rows(wb, "D_Medewerkers")
     for r in rows:
         if r[0] == "MW06":
             sal = float(r[7])
-    return Data(partijen, feest, echt, [maanden[k] for k in sorted(maanden)], sal)
+    return Data(partijen, feest, echt, [maanden[k] for k in sorted(maanden)], sal,
+                echte_start, vloer, orders, klopt)
 
 
 # ---------------------------------------------------------------- werkuren
@@ -296,7 +320,9 @@ def simuleer_ketel(data: Data, sc: Scenario,
             # rij aan het eind van de dag (zoals vloer_einde_dag)
             binnen(datetime.combine(d, time(15, 30)))
             q = [p for h in wacht.values() for p in h]
-            out.rij_per_dag.append((d, sum(p.m2 for p in q), sum(p.tafels for p in q)))
+            out.rij_per_dag.append((d, sum(p.m2 for p in q), sum(p.tafels for p in q),
+                                    {h: sum(p.tafels for p in wacht[h]) for h in HOUTSOORT},
+                                    [l for l in out.ladingen if l["start"].date() == d]))
         d += timedelta(days=1)
     out.niet_gestart = [p for h in wacht.values() for p in h]
     return out
@@ -337,7 +363,9 @@ def _vul(q):
 # ---------------------------------------------------------------- jaar-twin
 def jaar_twin(data: Data, vulgraad: float, groei: float = 0.0,
               ladingen_per_dag: int = 2, extra_fte: float = 0.0,
-              overwerk_uren: float = 0.0, inval_uren: float = 0.0):
+              overwerk_uren: float = 0.0, inval_uren: float = 0.0,
+              min_per_tafel: float = MIN_PLOEG_PER_TAFEL, energie: float = ENERGIE_PER_LADING,
+              ziek_factor: float = 1.0):
     """Per maand de ketel (machine) en de ketelploeg (mensen), zoals blad Twin,
     maar met de vulgraad van het gekozen scenario en de knoppen voor mensen."""
     res = []
@@ -345,15 +373,16 @@ def jaar_twin(data: Data, vulgraad: float, groei: float = 0.0,
         tafels = m["tafels"] * (1 + groei)
         ladingen = tafels / (CAP_TAFELS * vulgraad) if vulgraad > 0 else 0
         k_besch = m["werkdagen"] * ladingen_per_dag * UREN_PER_LADING
-        ploeg_werk = tafels * MIN_PLOEG_PER_TAFEL / 60
-        ploeg_besch = (m["ploeg_beschikbaar"] + extra_fte * 8 * m["werkdagen"]
+        ploeg_werk = tafels * min_per_tafel / 60
+        ploeg_besch = (m["ploeg_beschikbaar"] + (1 - ziek_factor) * (m.get("ziek") or 0)
+                       + extra_fte * 8 * m["werkdagen"]
                        + overwerk_uren + inval_uren)
         res.append({
             "maand": m["maand"],
             "label": f"{MAANDNAAM[m['maand'].month]} {str(m['maand'].year)[2:]}",
             "tafels": tafels,
             "ladingen": ladingen,
-            "energie_eur": ladingen * ENERGIE_PER_LADING,
+            "energie_eur": ladingen * energie,
             "rho_ketel": ladingen * UREN_PER_LADING / k_besch,
             "ploeg_werk": ploeg_werk,
             "ploeg_beschikbaar": ploeg_besch,
@@ -390,3 +419,42 @@ def optimaliseer(data: Data, groei: float = 0.0, max_gem_wacht: float = 8.0,
     goed = [r for r in rooster if r["ok"]]
     beste = min(goed, key=lambda r: (r["ladingen"], r["wachten_gem"])) if goed else None
     return beste, rooster
+
+
+# ---------------------------------------------------------------- validatie
+def valideer(data: Data, uit: "Uitkomst"):
+    """Simulatie van 'zoals nu' naast de echte data (ketelladingen, eventlog, vloer)."""
+    echt = data.echte_ladingen
+    w = [werkuren(p.aankomst, data.echte_start[p.nr], data.feestdagen)
+         for p in data.partijen if p.nr in data.echte_start]
+    vl = [v for d, v in data.vloer_ketel if is_werkdag(d, data.feestdagen)]
+    k = uit.kpi()
+    rijen = [
+        ("Ladingen sep-okt", len(echt), k["ladingen"], "{:.0f}"),
+        ("Ladingen september", sum(1 for e in echt if e[0].month == 9), uit.kpi(9)["ladingen"], "{:.0f}"),
+        ("Ladingen oktober", sum(1 for e in echt if e[0].month == 10), uit.kpi(10)["ladingen"], "{:.0f}"),
+        ("Vulgraad", sum(e[2] for e in echt) / len(echt) / CAP_TAFELS, k["vulgraad"], "{:.0%}"),
+        ("Partijen per lading", sum(e[3] for e in echt) / len(echt), k["partijen_per_lading"], "{:.2f}"),
+        ("Gem. wachten voor de ketel (werk-u)", sum(w) / len(w), k["wachten_gem"], "{:.1f}"),
+        ("Rij ketel gemiddeld (m²)", sum(vl) / len(vl), k["m2_gem"], "{:.1f}"),
+        ("Rij ketel drukste avond (m²)", max(vl), k["m2_max"], "{:.0f}"),
+    ]
+    return [{"maat": m, "data": a, "simulatie": b, "fmt": f,
+             "afwijking": (b - a) / a if a else 0.0} for m, a, b, f in rijen]
+
+
+# ---------------------------------------------------------------- klant
+def klant_effect(data: Data, uit_nu: "Uitkomst", uit_sc: "Uitkomst"):
+    """Schatting: orders die op een partij wachten, schuiven op met het extra wachten
+    voor de ketel (werk-uren -> kalenderdagen: 8 werkuur = 1 werkdag = 1,4 kalenderdag)."""
+    extra_u = uit_sc.kpi()["wachten_gem"] - uit_nu.kpi()["wachten_gem"]
+    extra_dagen = extra_u / 8 * 7 / 5
+    res = []
+    for o in data.orders:
+        verschuif = 0.0 if o["uit_voorraad"] else extra_dagen
+        nieuw = o["geleverd"] + timedelta(days=verschuif)
+        marge = (o["beloofd"] + timedelta(days=1) - o["geleverd"]).total_seconds() / 86400
+        res.append({**o, "verschuiving": verschuif,
+                    "op_tijd_nieuw": nieuw < o["beloofd"] + timedelta(days=1),
+                    "marge_dagen": marge})
+    return extra_u, extra_dagen, res
