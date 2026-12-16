@@ -31,7 +31,7 @@ def laad(pad):
     return km.lees_data(pad)
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_resource(show_spinner=False, max_entries=200)
 def sim(_data, sleutel):
     sc = km.Scenario(*sleutel)
     return km.simuleer_ketel(_data, sc)
@@ -46,7 +46,7 @@ def run(data, sc):
     return sim(data, astuple(sc))
 
 
-@st.cache_data(show_spinner="Alle startregels doorrekenen…")
+@st.cache_resource(show_spinner="Alle startregels doorrekenen…", max_entries=20)
 def optimaliseer(_data, groei, max_wacht, vak, min_tafels, starttijden):
     beste, rooster = km.optimaliseer(_data, groei=groei, max_gem_wacht=max_wacht, vak_m2=vak,
                                      min_tafels=min_tafels, doelen=range(3, 25, 1),
@@ -130,6 +130,34 @@ h1, h2, h3 {letter-spacing: -0.01em;}
 [data-testid="stSidebar"] [data-testid="stTickBarMax"] {color: #cfe0f5 !important;}
 [data-testid="stSidebar"] [data-testid="stCheckbox"] label span:first-child {border-color: #ffffff;}
 [data-testid="stSidebar"] button {color: #191919 !important;}
+/* meldingen: lichte kleur met donkere tekst */
+[data-testid="stAlert"] > div, [data-testid="stAlertContainer"] {border-radius: 12px !important;
+       border: 1px solid transparent; color: #191919 !important;}
+[data-testid="stAlert"] p, [data-testid="stAlert"] li {color: #191919 !important;}
+[data-testid="stAlert"]:has([data-testid="stAlertContentSuccess"]) > div,
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentSuccess"])
+       {background: #e3f6ee !important; border-color: #9fdcc4 !important;}
+[data-testid="stAlert"]:has([data-testid="stAlertContentInfo"]) > div,
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentInfo"])
+       {background: #eaf3fd !important; border-color: #b5d3f5 !important;}
+[data-testid="stAlert"]:has([data-testid="stAlertContentWarning"]) > div,
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentWarning"])
+       {background: #fff3e8 !important; border-color: #f8c49f !important;}
+[data-testid="stAlert"]:has([data-testid="stAlertContentError"]) > div,
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentError"])
+       {background: #fdecea !important; border-color: #f3b4ab !important;}
+/* uitklapmenu's en pop-ups: wit, gekozen regel licht oranje */
+[data-baseweb="popover"] > div, [data-baseweb="popover"] ul, [data-baseweb="menu"],
+[role="listbox"] {background: #ffffff !important; border-radius: 10px;}
+[data-baseweb="popover"] li, [role="option"], [role="option"] * {color: #191919 !important;
+       background: #ffffff;}
+[data-baseweb="popover"] li:hover, [role="option"]:hover, [role="option"][aria-selected="true"]
+       {background: #ffe9dc !important;}
+[data-testid="stTooltipContent"], [data-baseweb="tooltip"] > div {background: #123a6b !important;
+       color: #ffffff !important; border-radius: 8px;}
+[data-testid="stTooltipContent"] * {color: #ffffff !important;}
+[data-testid="stExpander"] details {border-radius: 10px;}
+.main [data-testid="stExpander"] summary p {color: #191919 !important; font-weight: 600;}
 @media (max-width: 1100px) {.kpis {grid-template-columns: repeat(2, 1fr);}}
 </style>
 """, unsafe_allow_html=True)
