@@ -94,6 +94,9 @@ h1, h2, h3 {letter-spacing: -0.01em;}
        font-weight: 600;}
 .stTabs [aria-selected="true"] {background: #eef5fd;}
 [data-testid="stSidebar"] {background: #f6f8fb;}
+[data-testid="stSidebar"] *, [data-testid="stSidebar"] label, [data-testid="stSidebar"] p,
+[data-testid="stSidebar"] span, [data-testid="stSidebar"] h1 {color: #191919 !important;}
+[data-testid="stSidebar"] [data-testid="stCaptionContainer"] * {color: #555 !important;}
 [data-testid="stSidebar"] h1 {font-size: 1.3rem;}
 @media (max-width: 1100px) {.kpis {grid-template-columns: repeat(2, 1fr);}}
 </style>
