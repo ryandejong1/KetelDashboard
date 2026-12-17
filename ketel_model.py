@@ -200,6 +200,8 @@ class Scenario:
     overwerk_alleen_bij: int = 16            # overwerklading alleen als er zoveel tafels wachten
     groei: float = 0.0
     seed: int = 11
+    nood_wacht: float = 24.0     # vangnet: oudste partij wacht zo lang (werk-uren) -> toch starten,
+                                 # ook onder het minimum (0 = geen vangnet). 24 werk-uur = 3 werkdagen
 
     def label(self):
         return self.naam
@@ -337,13 +339,20 @@ def simuleer_ketel(data: Data, sc: Scenario,
 
 
 def _kies(wacht, nu, sc: Scenario, feest, overwerk):
-    kand = []
+    kand, alle = [], []
     for h, q in wacht.items():
-        t = sum(p.tafels for p in q)
-        if t < sc.min_tafels or not q:
+        if not q:
             continue
+        t = sum(p.tafels for p in q)
         oudste = werkuren(min(p.aankomst for p in q), nu, feest)
-        kand.append((h, t, oudste))
+        alle.append((h, t, oudste))
+        if t >= sc.min_tafels:
+            kand.append((h, t, oudste))
+    # vangnet: een partij die te lang wacht, gaat altijd mee, ook onder het minimum
+    if not overwerk and sc.nood_wacht and sc.nood_wacht > 0:
+        nood = [k for k in alle if k[2] >= sc.nood_wacht]
+        if nood:                      # gaat voor alles: niemand wacht langer dan de grens
+            return max(nood, key=lambda k: (k[2], k[1]))[0]
     if not kand:
         return None
     if overwerk:

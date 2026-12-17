@@ -246,7 +246,7 @@ def kaart(titel, tekst, kleur=""):
 # Standaardstand = ons advies. De knop 'Terug naar ons advies' zet alles hierop terug.
 ADVIES = {
     "presentatie": False, "scenario": "2 · Min 3 + balans (17 tafels / 8 u)", "groei": 0, "maand": "Hele jaar",
-    "min_t": 3, "doel_t": 17, "max_w": 8, "tijden": ["07:00", "11:00"], "overwerk": False, "ow_drempel": 16,
+    "min_t": 3, "doel_t": 17, "max_w": 8, "nood_w": 24, "tijden": ["07:00", "11:00"], "overwerk": False, "ow_drempel": 16,
     "extra_fte": 0.0, "inval": 80, "meetbank_u": 0, "droog_min": 0, "vooruit": 0, "stno_stop": False,
     "afkeur_half": False, "overwerk_u": 0, "toeslag": 50, "ow_cap": 60, "vak": int(km.VAK_RIJ_KETEL),
 }
@@ -297,6 +297,7 @@ with st.sidebar.expander("1 · Startregel van de ketel", expanded=eigen):
     if not eigen:
         st.markdown(f"**{basis.naam}**  \nminimaal {basis.min_tafels} tafels · start bij {basis.doel_tafels} tafels"
                     + (f" · of na {basis.max_wacht:g} werk-uur" if basis.max_wacht else "")
+                    + (f" · vangnet: na {basis.nood_wacht:g} werk-uur altijd, ook met 1 of 2 tafels" if basis.nood_wacht else "")
                     + f" · startmomenten {', '.join(f'{int(t):02d}:00' for t in basis.starttijden)}")
         st.caption("Kies bij Scenario 'Eigen instelling' om de startregel zelf te zetten.")
     else:
@@ -308,6 +309,11 @@ with st.sidebar.expander("1 · Startregel van de ketel", expanded=eigen):
         max_w = st.slider("…of als de oudste partij … werk-uren wacht (0 = nooit)", 0, 40, key="max_w",
                           help="Vangnet: wacht de oudste partij langer dan dit, dan start de ketel toch "
                                "(mits het minimum er ligt). 8 werk-uur = 1 werkdag.")
+        nood_w = st.slider("Vangnet: na … werk-uren altijd starten, ook onder het minimum (0 = uit)", 0, 64,
+                           step=8, key="nood_w",
+                           help="Zonder vangnet kunnen 1 of 2 tafels van een houtsoort in theorie voor altijd "
+                                "blijven liggen, omdat het minimum van 3 nooit gehaald wordt. Met het vangnet gaat "
+                                "een partij die zo lang wacht altijd als eerste mee. 24 werk-uur = 3 werkdagen.")
         tijden = st.multiselect("Startmomenten binnen de dienst", ["07:00", "11:00"], key="tijden",
                                 help="Momenten waarop de ketel-voorman beslist. Een lading duurt 4 uur "
                                      "(dienst L2: 07:00-15:30).")
@@ -358,7 +364,7 @@ with st.sidebar.expander("3 · Kosten en ruimte", expanded=False):
 
 if eigen:
     sc = km.Scenario("Eigen instelling", min_tafels=min_t, doel_tafels=max(doel_t, min_t),
-                     max_wacht=max_w,
+                     max_wacht=max_w, nood_wacht=nood_w,
                      starttijden=tuple(sorted(float(t[:2]) for t in tijden)) or (7.0,),
                      overwerk_start=(15.0,) if overwerk else (), overwerk_alleen_bij=ow_drempel,
                      groei=groei)
@@ -534,7 +540,8 @@ if presentatie:
                       unsafe_allow_html=True)
         c[1].markdown(kaart("2 · Doelvulling", "Meteen starten zodra een houtsoort <b>17 tafels</b> heeft.", "groen"),
                       unsafe_allow_html=True)
-        c[2].markdown(kaart("3 · Vangnet", "Wacht de oudste partij <b>8 werk-uur</b>, dan toch starten."),
+        c[2].markdown(kaart("3 · Vangnet", "Wacht de oudste partij <b>8 werk-uur</b>, dan toch starten. "
+                            "Na <b>24 werk-uur</b> (3 werkdagen) altijd, ook met 1 of 2 tafels: niets blijft liggen."),
                       unsafe_allow_html=True)
         toon(fg.fig_scenarios(
             [{"naam": nm, **run(data, replace(p, groei=groei)).kpi()} for nm, p in km.PRESETS.items()],
@@ -604,6 +611,7 @@ st.markdown(f"""
   <div class="chips"><span class="chip">minimaal {sc.min_tafels} tafels per houtsoort</span>
   <span class="chip">start bij {sc.doel_tafels} tafels</span>
   <span class="chip">{'max ' + f'{sc.max_wacht:g}' + ' werk-uur wachten' if sc.max_wacht else 'geen wachtgrens'}</span>
+  <span class="chip">{'vangnet na ' + f'{sc.nood_wacht:g}' + ' werk-uur' if sc.nood_wacht else 'geen vangnet'}</span>
   <span class="chip">groei {groei:.0%}</span>
   <span class="chip">{'hele jaar' if gekozen is None else MAAND_LABEL[gekozen]}</span></div>
 </div>
@@ -654,7 +662,9 @@ with t_adv:
     c1, c2, c3 = st.columns(3)
     regel = (f"Start pas bij minimaal <b>{sc.min_tafels} tafels</b> van één houtsoort, meteen bij "
              f"<b>{sc.doel_tafels} tafels</b>"
-             + (f", anders zodra de oudste partij <b>{sc.max_wacht:g} werk-uur</b> wacht." if sc.max_wacht else "."))
+             + (f", anders zodra de oudste partij <b>{sc.max_wacht:g} werk-uur</b> wacht." if sc.max_wacht else ".")
+             + (f" Vangnet: na <b>{sc.nood_wacht:g} werk-uur</b> gaat een partij altijd mee, ook met 1 of 2 tafels."
+                if sc.nood_wacht else " <b>Geen vangnet</b>: 1 of 2 tafels kunnen blijven liggen."))
     c1.markdown(kaart("De startregel", regel), unsafe_allow_html=True)
     c2.markdown(kaart("Ketel als machine",
                       f"Drukste maand {piek_k['label']}: <b>{piek_k['rho_ketel']:.0%}</b> (nu {piek_k_nu['rho_ketel']:.0%}). "
@@ -1080,6 +1090,9 @@ ketel-voorman per houtsoort hoeveel tafels er wachten, en past de **startregel**
 
 1. Minder dan het **minimum** (standaard 3 tafels van één houtsoort)? Dan nooit starten.
 2. Heeft een houtsoort de **doelvulling**? Dan starten met de houtsoort met de meeste tafels.
+0. **Vangnet** (gaat voor alles): wacht een partij langer dan de **noodgrens** (standaard 24 werk-uur =
+   3 werkdagen)? Dan gaat die houtsoort altijd mee, ook met maar 1 of 2 tafels. Zonder dit vangnet kon
+   zo'n kleine partij in theorie voor altijd blijven liggen.
 3. Anders: wacht de oudste partij langer dan **max wachten**? Dan toch starten.
 4. De lading wordt gevuld met de oudste partijen eerst, tot 24 tafels. Partijen worden niet gesplitst.
    Een lading duurt 4 uur, de ketel is daarna weer vrij.
@@ -1108,6 +1121,16 @@ beschikbare uren (blad Beschikbaar) plus de knoppen voor mensen.
 - **Groei**: groei met een bandbreedte (10 simulaties per stap). **Gevoeligheid**: welke aanname het meest uitmaakt.
 - **Optimaliseren**: de beste startregel binnen een grens voor het wachten. **Klopt het?**: simulatie tegenover de data.
 - **Presentatiemodus** (zijbalk): het advies in 5 dia's. **Excel-knop** (zijbalk): alle resultaten downloaden.
+
+### Beperkingen en vervolg
+- **Gericht op de ketel.** Het dashboard kijkt vooral naar de ketel, omdat daar het werk zich ophoopt. Het echte
+  knelpunt is de **ketelploeg** (november 116% van de beschikbare uren). De startregel bespaart energie en
+  ketel-uren, maar geen mensuren; daarvoor zijn de maatregelen op 'Ploeg ontlasten'.
+- **Er zijn waarschijnlijk nog betere oplossingen.** Bijvoorbeeld de droogkamer-route (minuten eerst meten) of de
+  planning van de hele fabriek op ABC (week 4). De basis staat; de rest is vervolgwerk.
+- **Vangnet toegevoegd.** De eerste versie van de startregel had geen grens als er maar 1 of 2 tafels lagen. Nu wel:
+  na 24 werk-uur gaat zo'n partij altijd mee. In sep-okt verandert dat niets aan scenario 2 (de langste wachttijd
+  was al 24 werk-uur), maar bij groei of een strenger minimum voorkomt het dat partijen blijven liggen.
 
 ### Aannames
 - Energie: € 65 per lading (ketelladingen.csv), vol of niet.
