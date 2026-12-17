@@ -13,7 +13,9 @@ Beschikbaar, Parameters). Niets is met de hand overgetypt.
 """
 from __future__ import annotations
 
+import json
 import math
+import os
 import random
 from dataclasses import dataclass, field, asdict
 from datetime import datetime, date, time, timedelta
@@ -58,6 +60,7 @@ class Data:
     vloer_ketel: list = field(default_factory=list)   # (datum, m2) Rij ketel einde dag (D_Vloer)
     orders: list = field(default_factory=list)        # klantorders sep-okt (D_Klantorders)
     klopt_het: list = field(default_factory=list)     # blad KloptHet deel A (twin vs eventlog per station)
+    wk4: dict = field(default_factory=dict)           # data van het directiedashboard (opdracht 4)
 
 
 def _rows(wb, naam):
@@ -148,8 +151,13 @@ def lees_data(pad: str) -> Data:
     for r in rows:
         if r[0] == "MW06":
             sal = float(r[7])
+    wk4 = {}
+    wk4_pad = os.path.join(os.path.dirname(os.path.abspath(pad)), "fabriek_week4.json")
+    if os.path.exists(wk4_pad):
+        with open(wk4_pad, encoding="utf-8") as f:
+            wk4 = json.load(f)
     return Data(partijen, feest, echt, [maanden[k] for k in sorted(maanden)], sal,
-                echte_start, vloer, orders, klopt)
+                echte_start, vloer, orders, klopt, wk4)
 
 
 # ---------------------------------------------------------------- werkuren
@@ -361,26 +369,77 @@ def _vul(q):
 
 
 # ---------------------------------------------------------------- jaar-twin
+def _mk(d):
+    return f"{d.year}-{d.month:02d}"
+
+
+def maand_extra(data: Data, maand):
+    """per maand uit de week 4-data: overproductie ST-NO en afkeur bij de ketel (tafels)"""
+    w = data.wk4
+    if not w:
+        return {"stno_over": 0.0, "afkeur_l2": 0.0, "bt_gemaakt": 0.0}
+    k = _mk(maand)
+    gem = w.get("gemaakt", {}).get(k, {})
+    vk = w.get("verkoop_q", {}).get(k, {})
+    return {"stno_over": max(0.0, gem.get("ST-NO", 0) - vk.get("ST-NO", 0)),
+            "afkeur_l2": float(sum(u["n"] for u in w.get("uitval", []) if u["m"] == k and u["L"] == "L2")),
+            "bt_gemaakt": float(sum(v for sc, v in gem.items() if sc.startswith("BT")))}
+
+
 def jaar_twin(data: Data, vulgraad: float, groei: float = 0.0,
               ladingen_per_dag: int = 2, extra_fte: float = 0.0,
               overwerk_uren: float = 0.0, inval_uren: float = 0.0,
               min_per_tafel: float = MIN_PLOEG_PER_TAFEL, energie: float = ENERGIE_PER_LADING,
-              ziek_factor: float = 1.0):
+              ziek_factor: float = 1.0, meetbank_uren: float = 0.0, droogkamer_min: float = 0.0,
+              vooruit: float = 0.0, stno_stop: bool = False, afkeur_halveren: bool = False,
+              piek_grens: float = 0.85, rustig_grens: float = 0.75):
     """Per maand de ketel (machine) en de ketelploeg (mensen), zoals blad Twin,
-    maar met de vulgraad van het gekozen scenario en de knoppen voor mensen."""
-    res = []
+    maar met de vulgraad van het gekozen scenario en de knoppen voor mensen.
+
+    Maatregelen om de ploeg te ontlasten:
+    - inval_uren: invaller (nu op de zagerij) uren per maand op de ketel
+    - meetbank_uren: medewerker van de meetbank (L4) helpt uren per maand op de ketel
+    - droogkamer_min: minuten per tafel (in- en uitladen droogkamer) gaan naar afwerking (L3)
+    - vooruit: tafels per piekmaand (bijzettafels) vooruitwerken in rustige maanden
+    - stno_stop: geen ST-NO meer maken boven de verkoop (overproductie uit week 4)
+    - afkeur_halveren: de helft minder afkeur bij de ketel (week 4: scheur en kleur)
+    """
+    basis = []
     for m in data.maanden:
-        tafels = m["tafels"] * (1 + groei)
+        t = m["tafels"] * (1 + groei)
+        ex = maand_extra(data, m["maand"])
+        if stno_stop:
+            t -= ex["stno_over"] * (1 + groei)
+        if afkeur_halveren:
+            t -= 0.5 * ex["afkeur_l2"] * (1 + groei)
+        basis.append((m, t, ex))
+    # vooruitwerken: piekmaanden (ploeg boven piek_grens) leveren 'vooruit' tafels in,
+    # rustige maanden (onder rustig_grens) maken ze erbij, gelijk verdeeld
+    min_t = min_per_tafel - droogkamer_min
+    rho0 = [t * min_t / 60 / (m["ploeg_beschikbaar"] + inval_uren + meetbank_uren) for m, t, ex in basis]
+    piek = [r > piek_grens for r in rho0]
+    rustig = [r < rustig_grens for r in rho0]
+    verschuif = [0.0] * len(basis)
+    if vooruit > 0 and any(piek) and any(rustig):
+        weg = [min(vooruit, ex["bt_gemaakt"] * (1 + groei)) if p else 0.0 for (m, t, ex), p in zip(basis, piek)]
+        erbij = sum(weg) / sum(rustig)
+        verschuif = [-w if p else (erbij if r else 0.0) for w, p, r in zip(weg, piek, rustig)]
+    res = []
+    for (m, t, ex), vs, p in zip(basis, verschuif, piek):
+        tafels = t + vs
         ladingen = tafels / (CAP_TAFELS * vulgraad) if vulgraad > 0 else 0
         k_besch = m["werkdagen"] * ladingen_per_dag * UREN_PER_LADING
-        ploeg_werk = tafels * min_per_tafel / 60
+        ploeg_werk = tafels * min_t / 60
         ploeg_besch = (m["ploeg_beschikbaar"] + (1 - ziek_factor) * (m.get("ziek") or 0)
                        + extra_fte * 8 * m["werkdagen"]
-                       + overwerk_uren + inval_uren)
+                       + overwerk_uren + inval_uren + meetbank_uren)
         res.append({
             "maand": m["maand"],
             "label": f"{MAANDNAAM[m['maand'].month]} {str(m['maand'].year)[2:]}",
             "tafels": tafels,
+            "vooruit": vs,
+            "piek": p,
+            "naar_afwerking_u": tafels * droogkamer_min / 60,
             "ladingen": ladingen,
             "energie_eur": ladingen * energie,
             "rho_ketel": ladingen * UREN_PER_LADING / k_besch,
@@ -390,6 +449,26 @@ def jaar_twin(data: Data, vulgraad: float, groei: float = 0.0,
             "ziek": m.get("ziek", 0),
         })
     return res
+
+
+def stations_wk4(data: Data, maand, extra=None):
+    """bezetting per station uit week 4 (arbeidsuren / beschikbaar), met verschuivingen:
+    extra = {"L1": -inval, "L3": +uren droogkamer, "L4": -uren uitgeleend} (uren erbij of eraf)"""
+    extra = extra or {}
+    k = _mk(maand)
+    uit = {}
+    for s_ in data.wk4.get("stations", []):
+        if s_["m"] != k:
+            continue
+        besch = s_["ingeroosterd"] - s_["ziek"] - s_["vakantie"] + s_["inval"]
+        werk = s_["uren"]
+        L = s_["L"]
+        if L in ("L1", "L4"):
+            besch += extra.get(L, 0.0)        # uren die weggaan naar de ketel
+        if L == "L3":
+            werk += extra.get(L, 0.0)         # extra werk van de droogkamer
+        uit[L] = {"naam": s_["naam"], "werk": werk, "besch": besch, "rho": werk / besch if besch else None}
+    return uit
 
 
 def kosten_fte(salaris_maand: float, fte: float = 1.0) -> float:
@@ -458,3 +537,46 @@ def klant_effect(data: Data, uit_nu: "Uitkomst", uit_sc: "Uitkomst"):
                     "op_tijd_nieuw": nieuw < o["beloofd"] + timedelta(days=1),
                     "marge_dagen": marge})
     return extra_u, extra_dagen, res
+
+
+# ---------------------------------------------------------------- hele fabriek (week 4)
+def fabriek_kpis(data: Data):
+    w = data.wk4
+    if not w:
+        return None
+    ms = sorted(w["gemaakt"])
+    laatste = ms[-1]
+    jaar_eerder = f"{int(laatste[:4]) - 1}{laatste[4:]}"
+
+    def prijs(m, lev):
+        r = [x for x in w["inkoop"] if x["m"] == m and x["lev"] == lev]
+        a = sum(x["aantal"] for x in r)
+        return sum(x["bedrag"] for x in r) / a if a else None
+    uit = [u for u in w["uitval"] if u["m"] in ms]
+    af = sum(u["n"] for u in uit)
+    af_l2 = sum(u["n"] for u in uit if u["L"] == "L2")
+    goed = sum(sum(w["gemaakt"][m].values()) for m in ms)
+    redenen = {}
+    for u in uit:
+        if u["L"] == "L2":
+            redenen[u["reden"]] = redenen.get(u["reden"], 0) + u["n"]
+    vk = [m for m in sorted(w["verkoop_q"]) if m in ms]
+    gem_stno = sum(w["verkoop_q"][m].get("ST-NO", 0) for m in vk) / len(vk)
+    stno = w["voorraad"][laatste].get("ST-NO", 0)
+    bt_nul = sum(1 for m in ms if w["voorraad"].get(m, {}).get("BT-EI") == 0)
+    stno_over = sum(max(0, w["gemaakt"][m].get("ST-NO", 0) - w["verkoop_q"][m].get("ST-NO", 0)) for m in ms)
+    stations = {}
+    for s_ in w["stations"]:
+        besch = s_["ingeroosterd"] - s_["ziek"] - s_["vakantie"] + s_["inval"]
+        stations.setdefault(s_["L"], {"naam": s_["naam"], "m": [], "rho": [], "inval": []})
+        stations[s_["L"]]["m"].append(s_["m"])
+        stations[s_["L"]]["rho"].append(s_["uren"] / besch)
+        stations[s_["L"]]["inval"].append(s_["inval"])
+    return {
+        "laatste": laatste,
+        "teak_nu": prijs(laatste, "L05"), "teak_toen": prijs(jaar_eerder, "L05"), "teak_alt": prijs(laatste, "L04"),
+        "afkeur_pct": af / (goed + af), "afkeur_n": af, "afkeur_l2": af_l2, "afkeur_l2_aandeel": af_l2 / af,
+        "redenen_l2": redenen,
+        "stno_voorraad": stno, "stno_dekking": stno / gem_stno, "stno_over": stno_over,
+        "bt_nul": bt_nul, "stations": stations,
+    }

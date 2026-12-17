@@ -1,8 +1,8 @@
 """
-Ketel-dashboard Tafelfabriek · groep 11 · week 6 (versie 1)
+Ketel-dashboard Tafelfabriek · groep 11 · week 6 (versie 4)
 
 Starten:
-    pip install streamlit pandas openpyxl matplotlib
+    pip install -r requirements.txt
     streamlit run app.py
 
 Het Excel-bestand Groep11_Twin_Tafelfabriek.xlsx moet in dezelfde map staan
@@ -42,6 +42,36 @@ def sim(_data, sleutel):
 def eur(x):
     """bedrag in euro, Nederlandse notatie"""
     return "€ " + f"{x:,.0f}".replace(",", ".")
+
+
+def nl(x, d=0):
+    """getal met decimale komma"""
+    return fg.nl(x, d)
+
+
+_teller = [0]
+
+
+def toon(fig, plek=None):
+    """Plotly-grafiek tonen (met hover), zonder werkbalk"""
+    _teller[0] += 1
+    (plek or st).plotly_chart(fig, width="stretch", key=f"grafiek_{_teller[0]}",
+                              config={"displayModeBar": False, "scrollZoom": False})
+
+
+def tabel(df, plek=None):
+    """tabel met decimale komma's (kommagetallen als tekst, rechts uitgelijnd)"""
+    df = df.copy()
+    for kol in df.columns:
+        if pd.api.types.is_float_dtype(df[kol]):
+            heel = (df[kol].dropna() % 1 == 0).all()
+            df[kol] = df[kol].map(lambda v: "" if pd.isna(v) else fg.nl(v, 0 if heel else (2 if abs(v) < 10 and
+                                  round(v, 1) != round(v, 2) else 1)))
+    (plek or st).dataframe(df, hide_index=True, width="stretch")
+
+
+def intro(tekst):
+    st.markdown(f'<div class="intro">{tekst}</div>', unsafe_allow_html=True)
 
 
 def run(data, sc):
@@ -131,7 +161,14 @@ h1, h2, h3 {letter-spacing: -0.01em;}
 [data-testid="stSidebar"] [data-testid="stTickBarMin"],
 [data-testid="stSidebar"] [data-testid="stTickBarMax"] {color: #cfe0f5 !important;}
 [data-testid="stSidebar"] [data-testid="stCheckbox"] label span:first-child {border-color: #ffffff;}
-[data-testid="stSidebar"] button {color: #191919 !important;}
+[data-testid="stSidebar"] button, [data-testid="stSidebar"] button p,
+[data-testid="stSidebar"] [data-testid="stDownloadButton"] p {color: #191919 !important;}
+[data-testid="stSidebar"] button[kind="primary"], [data-testid="stSidebar"] button[kind="primary"] p {color: #ffffff !important;}
+[data-testid="stSidebar"] [data-testid="stExpander"] summary p, [data-testid="stSidebar"] [data-testid="stExpander"] summary span
+       {color: #ffffff !important;}
+.stTabs button[role="tab"] p, .stTabs button[role="tab"] div {font-size: 1.08rem !important; font-weight: 650 !important;}
+.stTabs .stTabs button[role="tab"] p, .stTabs .stTabs button[role="tab"] div {font-size: .93rem !important;
+       font-weight: 500 !important;}
 /* meldingen: lichte kleur met donkere tekst */
 [data-testid="stAlert"] > div, [data-testid="stAlertContainer"] {border-radius: 12px !important;
        border: 1px solid transparent; color: #191919 !important;}
@@ -160,7 +197,16 @@ h1, h2, h3 {letter-spacing: -0.01em;}
 [data-testid="stTooltipContent"] * {color: #ffffff !important;}
 [data-testid="stExpander"] details {border-radius: 10px;}
 .main [data-testid="stExpander"] summary p {color: #191919 !important; font-weight: 600;}
-@media (max-width: 1100px) {.kpis {grid-template-columns: repeat(2, 1fr);}}
+.kaart.paars {border-left-color: #7c4dbd;}
+.intro {color: #555; font-size: .95rem; margin: 2px 0 12px 0; padding: 8px 12px; background: #f6f8fb;
+        border-radius: 8px; border-left: 3px solid #257de0;}
+.voet {margin-top: 36px; padding-top: 10px; border-top: 1px solid #e6e8ec; color: #888; font-size: .78rem;}
+.stTabs .stTabs [data-baseweb="tab"] {height: 36px; font-weight: 500; font-size: .92rem;}
+.stTabs .stTabs [data-baseweb="tab-list"] {margin-bottom: 6px;}
+@media (max-width: 1100px) {.kpis {grid-template-columns: repeat(3, 1fr);}}
+@media (max-width: 800px) {.kpis {grid-template-columns: repeat(2, 1fr);} .hero h1 {font-size: 1.35rem;}
+  .hero {padding: 16px 18px;} .kpi .val {font-size: 1.35rem;}}
+@media (max-width: 480px) {.kpis {grid-template-columns: 1fr;}}
 </style>
 """, unsafe_allow_html=True)
 
@@ -173,8 +219,8 @@ def kpi(label, waarde, was, delta, lager_is_beter=True, eenheid="", voor="nu "):
         cls, teken = "gelijk", "±0"
     else:
         goed = (delta < 0) == lager_is_beter
-        cls, teken = ("goed" if goed else "slecht"), f"{delta:+.{0 if abs(delta) >= 10 or float(delta).is_integer() else 1}f}"
-    teken = teken.replace(".", ",")
+        cls = "goed" if goed else "slecht"
+        teken = ("+" if delta > 0 else "-") + nl(abs(delta), 0 if abs(delta) >= 10 or float(delta).is_integer() else 1)
     return (f'<div class="kpi"><div class="lab">{label}</div><div class="val">{waarde}</div>'
             f'<div class="was">nu {was}<span class="d {cls}">{teken}{eenheid}</span></div></div>')
 
@@ -184,10 +230,29 @@ def kaart(titel, tekst, kleur=""):
 
 
 # ------------------------------------------------------------------ zijbalk: knoppen
+# Standaardstand = ons advies. De knop 'Terug naar ons advies' zet alles hierop terug.
+ADVIES = {
+    "presentatie": False, "scenario": "2 · Min 3 + balans (17 tafels / 8 u)", "groei": 0, "maand": "Hele jaar",
+    "min_t": 3, "doel_t": 17, "max_w": 8, "tijden": ["07:00", "11:00"], "overwerk": False, "ow_drempel": 16,
+    "extra_fte": 0.0, "inval": 80, "meetbank_u": 0, "droog_min": 0, "vooruit": 0, "stno_stop": False,
+    "afkeur_half": False, "overwerk_u": 0, "toeslag": 50, "ow_cap": 60, "vak": int(km.VAK_RIJ_KETEL),
+}
+for _k, _v in ADVIES.items():
+    st.session_state.setdefault(_k, _v)
+
+
+def terug_naar_advies():
+    for k_, v_ in ADVIES.items():
+        st.session_state[k_] = v_
+    st.session_state["dia"] = 0
+
+
 st.sidebar.title("Knoppen")
-presentatie = st.sidebar.toggle("Presentatiemodus", False,
+st.sidebar.button("↺ Terug naar ons advies", on_click=terug_naar_advies, width="stretch", type="primary",
+                  help="Zet alle knoppen terug op de stand van het advies aan de CEO: scenario 2, geen groei, "
+                       "invaller 80 uur per maand, de rest uit.")
+presentatie = st.sidebar.toggle("Presentatiemodus", key="presentatie",
                                 help="Toont het advies stap voor stap, als dia's. Zet uit om alle tabbladen te zien.")
-st.sidebar.caption("Kies een scenario of zet 'Eigen instelling' en draai zelf aan de startregel.")
 with st.sidebar.expander("Databestand", expanded=False):
     pad = st.text_input("Excel-twin", STANDAARD_PAD)
 if not os.path.exists(pad):
@@ -196,62 +261,86 @@ if not os.path.exists(pad):
     st.stop()
 data = laad(pad)
 
-keuze = st.sidebar.selectbox("Scenario", list(km.PRESETS) + ["Eigen instelling"], index=2,
+keuze = st.sidebar.selectbox("Scenario", list(km.PRESETS) + ["Eigen instelling"], key="scenario",
                              help="0 = de huidige werkwijze, nagebootst en gecontroleerd op de data. "
                                   "1-4 = met de harde voorwaarde van minimaal 3 tafels. "
                                   "Kies 'Eigen instelling' om de startregel zelf te zetten.")
 basis = km.PRESETS.get(keuze, km.PRESETS["2 · Min 3 + balans (17 tafels / 8 u)"])
 eigen = keuze == "Eigen instelling"
-groei = st.sidebar.slider("Groei van de vraag (%)", 0, 50, 0, step=5,
+groei = st.sidebar.slider("Groei van de vraag (%)", 0, 50, step=5, key="groei",
                           help="Meer tafels bij dezelfde fabriek. In de simulatie komen er extra partijen bij "
                                "(kopie van een bestaande partij, 1-2 werkdagen verschoven).") / 100
 MAANDEN = [m["maand"] for m in data.maanden]
 MAAND_LABEL = {m: f"{km.MAANDNAAM[m.month]} {m.year}" for m in MAANDEN}
+if st.session_state["maand"] != "Hele jaar" and st.session_state["maand"] not in MAANDEN:
+    st.session_state["maand"] = "Hele jaar"
 maand_keuze = st.sidebar.selectbox(
-    "Maand", ["Hele jaar"] + MAANDEN, index=0,
+    "Maand", ["Hele jaar"] + MAANDEN, key="maand",
     format_func=lambda m: m if isinstance(m, str) else MAAND_LABEL[m],
     help="Sep en okt 2026: de simulatie per lading. Andere maanden: de twin per maand "
          "(de simulatiecijfers blijven dan sep-okt).")
 
 with st.sidebar.expander("1 · Startregel van de ketel", expanded=eigen):
-    min_t = st.slider("Minimum tafels van één houtsoort (harde voorwaarde)", 1, 12,
-                      basis.min_tafels, disabled=not eigen,
-                      help="Harde voorwaarde: de ketel start nooit met minder tafels van één houtsoort.")
-    doel_t = st.slider("Doelvulling: meteen starten vanaf … tafels", 1, 24,
-                       basis.doel_tafels, disabled=not eigen,
-                       help="Heeft een houtsoort zoveel tafels, dan start de ketel meteen. Capaciteit: 24 tafels "
-                            "(ketelladingen.csv).")
-    max_w = st.slider("…of als de oudste partij … werk-uren wacht (0 = nooit)", 0, 40,
-                      int(basis.max_wacht), disabled=not eigen,
-                      help="Vangnet: wacht de oudste partij langer dan dit, dan start de ketel toch "
-                           "(mits het minimum er ligt). 8 werk-uur = 1 werkdag.")
-    tijden = st.multiselect("Startmomenten binnen de dienst", ["07:00", "11:00"],
-                            [f"{int(t):02d}:00" for t in basis.starttijden], disabled=not eigen,
-                            help="Momenten waarop de ketel-voorman beslist. Een lading duurt 4 uur "
-                                 "(dienst L2: 07:00-15:30).")
-    overwerk = st.checkbox("Overwerklading om 15:00 toestaan", bool(basis.overwerk_start),
-                           disabled=not eigen, help="Een derde lading na de dienst, met overwerk van de ploeg.")
-    ow_drempel = st.slider("…alleen als er minstens … tafels wachten", 3, 24,
-                           basis.overwerk_alleen_bij, disabled=not (eigen and overwerk),
-                           help="De overwerklading gaat alleen door als er zoveel tafels wachten.")
+    if not eigen:
+        st.markdown(f"**{basis.naam}**  \nminimaal {basis.min_tafels} tafels · start bij {basis.doel_tafels} tafels"
+                    + (f" · of na {basis.max_wacht:g} werk-uur" if basis.max_wacht else "")
+                    + f" · startmomenten {', '.join(f'{int(t):02d}:00' for t in basis.starttijden)}")
+        st.caption("Kies bij Scenario 'Eigen instelling' om de startregel zelf te zetten.")
+    else:
+        min_t = st.slider("Minimum tafels van één houtsoort (harde voorwaarde)", 1, 12, key="min_t",
+                          help="Harde voorwaarde: de ketel start nooit met minder tafels van één houtsoort.")
+        doel_t = st.slider("Doelvulling: meteen starten vanaf … tafels", 1, 24, key="doel_t",
+                           help="Heeft een houtsoort zoveel tafels, dan start de ketel meteen. Capaciteit: 24 tafels "
+                                "(ketelladingen.csv).")
+        max_w = st.slider("…of als de oudste partij … werk-uren wacht (0 = nooit)", 0, 40, key="max_w",
+                          help="Vangnet: wacht de oudste partij langer dan dit, dan start de ketel toch "
+                               "(mits het minimum er ligt). 8 werk-uur = 1 werkdag.")
+        tijden = st.multiselect("Startmomenten binnen de dienst", ["07:00", "11:00"], key="tijden",
+                                help="Momenten waarop de ketel-voorman beslist. Een lading duurt 4 uur "
+                                     "(dienst L2: 07:00-15:30).")
+        overwerk = st.checkbox("Overwerklading om 15:00 toestaan", key="overwerk",
+                               help="Een derde lading na de dienst, met overwerk van de ploeg.")
+        if overwerk:
+            ow_drempel = st.slider("…alleen als er minstens … tafels wachten", 3, 24, key="ow_drempel",
+                                   help="De overwerklading gaat alleen door als er zoveel tafels wachten.")
+        else:
+            ow_drempel = st.session_state["ow_drempel"]
 
 with st.sidebar.expander("2 · Ketelploeg (mensen)", expanded=False):
-    extra_fte = st.slider("Extra operator (fte)", 0.0, 1.0, 0.0, step=0.2,
+    inval = st.slider("Invaller opgeleid voor de ketel (uur/maand)", 0, 120, step=10, key="inval",
+                      help="Nu kan geen invaller de ketel bedienen (inval L2 = 0 uur). MW15 doet nu ongeveer "
+                           "120 uur per maand inval op de zagerij, die in nov op 55% zit. Die uren gaan dan "
+                           "van de zagerij naar de ketel.")
+    meetbank_u = st.slider("Meetbank helpt op de ketel (uur/maand)", 0, 120, step=10, key="meetbank_u",
+                           help="De meetbank zit het hele jaar op 15-31% (week 4). Een opgeleide meetbank-"
+                                "medewerker kan uren op de ketel draaien. Geen extra loonkosten.")
+    droog_min = st.slider("Droogkamer naar afwerking (min per tafel, aanname)", 0, 20, step=5, key="droog_min",
+                          help="De 55 minuten per tafel zijn voor 'ketel en droogkamer'. Laat de afwerking "
+                               "(nov 59% bezet) de tafels zelf uit de droogkamer halen. Hoeveel minuten dat "
+                               "scheelt, staat niet in de data: meten.")
+    vooruit = st.slider("Tafels vooruit per piekmaand (bijzettafels)", 0, 60, step=5, key="vooruit",
+                        help="In piekmaanden (ploeg boven 85%) zoveel bijzettafels minder maken; ze worden "
+                             "verdeeld over de rustige maanden (ploeg onder 75%) gemaakt en op voorraad gelegd. "
+                             "BT-EI stond in week 4 drie maanden op 0, dus die voorraad helpt ook de klant.")
+    stno_stop = st.checkbox("Geen ST-NO meer maken boven de verkoop", key="stno_stop",
+                            help="Week 4: statafel noten liep op tot 87 stuks (4,7 maanden dekking); "
+                                 "80 tafels te veel gemaakt in 12 maanden, die allemaal door de ketel gingen.")
+    afkeur_half = st.checkbox("Afkeur bij de ketel halveren", key="afkeur_half",
+                              help="Week 4: 61% van alle afkeur ontstaat bij de ketel (scheuren en kleurverschil, "
+                                   "77 tafels in 12 maanden). Elke afgekeurde tafel is werk voor niets.")
+    extra_fte = st.slider("Extra operator (fte)", 0.0, 1.0, step=0.2, key="extra_fte",
                           help="1 fte = 8 uur per werkdag extra voor de ketelploeg. Kosten: bruto € 2.755 × 12,96 × 1,3 "
                                "(MW06, hoorcollege week 5).")
-    inval = st.slider("Invaller opgeleid voor de ketel (uur/maand)", 0, 80, 0, step=8,
-                      help="Nu kan geen enkele invaller de ketel bedienen (inval L2 = 0 uur, blad Beschikbaar). "
-                           "Uren van een invaller uit de zagerij, die in nov op 53% zit.")
-    overwerk_u = st.slider("Overwerk ketelploeg (uur/maand)", 0, 80, 0, step=8,
+    overwerk_u = st.slider("Overwerk ketelploeg (uur/maand)", 0, 80, step=8, key="overwerk_u",
                            help="Extra uren van de eigen ploeg, tegen uurloon plus overwerktoeslag.")
 
 with st.sidebar.expander("3 · Kosten en ruimte", expanded=False):
-    toeslag = st.slider("Overwerktoeslag (aanname)", 0, 100, 50, step=25,
+    toeslag = st.slider("Overwerktoeslag (aanname)", 0, 100, step=25, key="toeslag",
                         help="Aanname: niet in de data. Werkgeverslasten 30% zitten er al in.") / 100
-    ow_cap = st.slider("Max overwerk ketelploeg (uur/maand, aanname)", 0, 120, 60, step=10,
+    ow_cap = st.slider("Max overwerk ketelploeg (uur/maand, aanname)", 0, 120, step=10, key="ow_cap",
                        help="De ploeg is 3 mensen (MW05-MW07). 60 uur = 20 uur overwerk per persoon per maand. "
                             "Meer overwerk is niet vol te houden: dan is een extra operator nodig.")
-    vak = st.number_input("Vak Rij ketel (m²)", 20, 200, int(km.VAK_RIJ_KETEL), step=10,
+    vak = st.number_input("Vak Rij ketel (m²)", 20, 200, step=10, key="vak",
                           help="Grootte van het wachtvak voor de ketel op onze plattegrond (opzet 3): 80 m².")
 
 if eigen:
@@ -287,10 +376,11 @@ u_toon, u_nu_toon = alleen_maand(u, sim_maand), alleen_maand(u_nu, sim_maand)
 
 uurloon = data.salaris_operator / (40 * 52 / 12) * 1.3
 kosten_ow_uur = uurloon * (1 + toeslag)
-kosten_extra = km.kosten_fte(data.salaris_operator, extra_fte) + inval * 12 * uurloon \
-    + overwerk_u * 12 * kosten_ow_uur
+kosten_extra = km.kosten_fte(data.salaris_operator, extra_fte) + overwerk_u * 12 * kosten_ow_uur
+ONTLAST = dict(inval_uren=inval, meetbank_uren=meetbank_u, droogkamer_min=droog_min, vooruit=vooruit,
+               stno_stop=stno_stop, afkeur_halveren=afkeur_half)
 jaar = km.jaar_twin(data, k_vol["vulgraad"], groei, extra_fte=extra_fte,
-                    overwerk_uren=overwerk_u, inval_uren=inval)
+                    overwerk_uren=overwerk_u, **ONTLAST)
 jaar_nu = km.jaar_twin(data, k_nu_vol["vulgraad"], groei)
 jaar_nu_ploeg = km.jaar_twin(data, k_nu_vol["vulgraad"], groei)  # zonder maatregelen voor mensen
 
@@ -303,6 +393,13 @@ piek_k = max(jaar, key=lambda r: r["rho_ketel"])
 piek_k_nu = max(jaar_nu, key=lambda r: r["rho_ketel"])
 vast_bij = (1 / piek_k["rho_ketel"] - 1) * 100 + groei * 100
 vast_bij_nu = (1 / piek_k_nu["rho_ketel"] - 1) * 100 + groei * 100
+norm_bij = (0.85 / piek_k["rho_ketel"] - 1) * 100 + groei * 100       # groei waarbij de ketel 85% haalt
+piek_nu_ploeg = max(jaar_nu, key=lambda r: r["rho_ploeg"])
+actief = [t for t, aan in [
+    (f"invaller {inval} u", inval), (f"meetbank {meetbank_u} u", meetbank_u),
+    (f"droogkamer {droog_min} min naar afwerking", droog_min), (f"{vooruit} tafels vooruit", vooruit),
+    ("ST-NO-overproductie gestopt", stno_stop), ("ketel-afkeur gehalveerd", afkeur_half),
+    (f"{extra_fte:g} fte extra", extra_fte), (f"overwerk {overwerk_u} u", overwerk_u)] if aan]
 
 # ------------------------------------------------------------------ extra berekeningen (versie 2)
 def ploeg_tekort(rijen):
@@ -310,7 +407,7 @@ def ploeg_tekort(rijen):
 
 
 @st.cache_data(show_spinner=False)
-def kosten_per_groei(_data, vulgraad, kosten_ow_uur, cap, sleutel):
+def kosten_per_groei(_data, vulgraad, kosten_ow_uur, cap, sleutel, ontlast=()):
     """per groei: jaarkosten om de ploeg op <=100% te krijgen (overwerk vult het rest-tekort),
     en of dat haalbaar is (geen maand met meer overwerk dan cap)"""
     rij = []
@@ -318,14 +415,19 @@ def kosten_per_groei(_data, vulgraad, kosten_ow_uur, cap, sleutel):
     for g in [x / 100 for x in range(0, 55, 5)]:
         uit = {"groei": g}
         for kol, fte in (("overwerk", 0.0), ("half", 0.5), ("heel", 1.0)):
-            jj = km.jaar_twin(_data, vulgraad, g, extra_fte=fte)
+            jj = km.jaar_twin(_data, vulgraad, g, extra_fte=fte, **dict(ontlast))
             tek = [max(0.0, r["ploeg_werk"] - r["ploeg_beschikbaar"]) for r in jj]
             uit[kol] = fte_k * fte + sum(tek) * kosten_ow_uur
             uit[f"{kol}_ok"] = max(tek) <= cap
             uit[f"{kol}_piek"] = max(tek)
-        uit["tekort"] = sum(max(0.0, r["ploeg_werk"] - r["ploeg_beschikbaar"]) for r in km.jaar_twin(_data, vulgraad, g))
+        uit["tekort"] = sum(max(0.0, r["ploeg_werk"] - r["ploeg_beschikbaar"]) for r in km.jaar_twin(_data, vulgraad, g, **dict(ontlast)))
         rij.append(uit)
     return rij
+
+
+@st.cache_data(show_spinner="Tien simulaties per groeistap…", max_entries=30)
+def bandbreedte_cached(_data, sc_t, nu_t, maand, seeds=10):
+    return bandbreedte(_data, km.Scenario(*sc_t), km.Scenario(*nu_t), maand, seeds)
 
 
 def bandbreedte(data, sc_basis, nu_basis, maand, seeds=10):
@@ -347,7 +449,7 @@ def evalueer(data, scen, min_per_tafel=km.MIN_PLOEG_PER_TAFEL, energie=km.ENERGI
     uu = run(data, scen)
     kk = uu.kpi()
     jj = km.jaar_twin(data, kk["vulgraad"], scen.groei, min_per_tafel=min_per_tafel, energie=energie,
-                      ziek_factor=ziek_factor, extra_fte=extra_fte, overwerk_uren=overwerk_u, inval_uren=inval)
+                      ziek_factor=ziek_factor, extra_fte=extra_fte, overwerk_uren=overwerk_u, **ONTLAST)
     tek = ploeg_tekort(jj)
     return {"Ladingen sep-okt": kk["ladingen"], "Gem. wachten ketel (werk-u)": kk["wachten_gem"],
             "Bezetting ploeg drukste maand (%)": max(r["rho_ploeg"] for r in jj) * 100,
@@ -361,7 +463,10 @@ def excel_export():
         pd.DataFrame([{"Knop": a, "Waarde": b} for a, b in [
             ("Scenario", sc.naam), ("Minimum tafels", sc.min_tafels), ("Doelvulling", sc.doel_tafels),
             ("Max wachten (werk-u)", sc.max_wacht), ("Groei", groei), ("Extra operator (fte)", extra_fte),
-            ("Invaller (u/maand)", inval), ("Overwerk (u/maand)", overwerk_u), ("Overwerktoeslag", toeslag)]]
+            ("Invaller (u/maand)", inval), ("Meetbank op de ketel (u/maand)", meetbank_u),
+            ("Droogkamer naar afwerking (min/tafel)", droog_min), ("Tafels vooruit per piekmaand", vooruit),
+            ("ST-NO overproductie gestopt", stno_stop), ("Afkeur ketel gehalveerd", afkeur_half),
+            ("Overwerk (u/maand)", overwerk_u), ("Overwerktoeslag", toeslag)]]
         ).to_excel(xw, sheet_name="Instellingen", index=False)
         pd.DataFrame([{"Maat": m, "Zoals nu": k_nu_vol[m], "Scenario": k_vol[m]} for m in k_vol]
                      ).to_excel(xw, sheet_name="Kengetallen sep-okt", index=False)
@@ -384,9 +489,10 @@ st.sidebar.download_button("⬇ Resultaten als Excel", excel_export(),
                            file_name=f"Ketel_scenario_{sc.naam.split(' ')[0]}.xlsx",
                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                            help="Instellingen, kengetallen, alle ladingen, wachttijd per partij en het jaar per maand.",
-                           use_container_width=True)
+                           width="stretch")
 
-kg = kosten_per_groei(data, k_vol["vulgraad"], kosten_ow_uur, ow_cap, (k_vol["vulgraad"], kosten_ow_uur, ow_cap))
+kg = kosten_per_groei(data, k_vol["vulgraad"], kosten_ow_uur, ow_cap, (k_vol["vulgraad"], kosten_ow_uur, ow_cap),
+                      tuple(sorted(ONTLAST.items())))
 omslag = next((r for r in kg if not r["overwerk_ok"]), None)   # vanaf hier is alleen overwerk niet vol te houden
 
 # ------------------------------------------------------------------ presentatiemodus
@@ -406,8 +512,8 @@ if presentatie:
             kpi("Ketelploeg nov 2025", f"{jaar_nu[0]['rho_ploeg']:.0%}", "norm 85%", None, voor=""),
             kpi("Ketel vast bij groei", f"+{vast_bij_nu:.0f}%", "in oktober", None, voor=""),
             kpi("Inval op de ketel", "0 uur", "het hele jaar", None, voor="")]) + "</div>", unsafe_allow_html=True)
-        st.pyplot(fg.fig_ladingen(u_nu, titel="Zoals nu: elke lading, gemiddeld 14 van de 24 plekken gevuld",
-                                  figsize=(13, 3.6)), use_container_width=True)
+        toon(fg.fig_ladingen(u_nu, titel="Zoals nu: elke lading, gemiddeld 14 van de 24 plekken gevuld",
+                                  figsize=(13, 3.6)))
     elif n == 1:
         st.markdown("## Een vaste startregel: minimaal 3, start bij 17, of na één werkdag")
         c = st.columns(3)
@@ -415,11 +521,11 @@ if presentatie:
                       unsafe_allow_html=True)
         c[1].markdown(kaart("2 · Doelvulling", "Meteen starten zodra een houtsoort <b>17 tafels</b> heeft.", "groen"),
                       unsafe_allow_html=True)
-        c[2].markdown(kaart("3 · Vangnet", "Wacht de oudste partij <b>8 werk-uur</b>, dan toch starten.", "oranje"),
+        c[2].markdown(kaart("3 · Vangnet", "Wacht de oudste partij <b>8 werk-uur</b>, dan toch starten."),
                       unsafe_allow_html=True)
-        st.pyplot(fg.fig_scenarios(
+        toon(fg.fig_scenarios(
             [{"naam": nm, **run(data, replace(p, groei=groei)).kpi()} for nm, p in km.PRESETS.items()],
-            "ladingen", "Ladingen in sep-okt per startregel", gekozen=sc.naam), use_container_width=True)
+            "ladingen", "Ladingen in sep-okt per startregel", gekozen=sc.naam))
     elif n == 2:
         st.markdown(f"## {k_nu_vol['ladingen'] - k_vol['ladingen']} ladingen minder, de rij past ruim, partijen wachten "
                     f"{k_vol['wachten_gem'] - k_nu_vol['wachten_gem']:.1f} uur langer".replace(".", ","))
@@ -433,15 +539,15 @@ if presentatie:
                 round(vast_bij - vast_bij_nu), lager_is_beter=False, eenheid=" pt"),
             kpi("Rij ketel max", f"{k_vol['m2_max']:.0f} m²", f"{k_nu_vol['m2_max']:.0f} m²",
                 k_vol['m2_max'] - k_nu_vol['m2_max'], eenheid=" m²")]) + "</div>", unsafe_allow_html=True)
-        st.pyplot(fg.fig_jaar(jaar_nu, jaar, titel="", figsize=(13, 3.8)), use_container_width=True)
+        toon(fg.fig_jaar(jaar_nu, jaar, titel="", figsize=(13, 3.8)))
     elif n == 3:
         st.markdown("## Voller laden spaart geen mensuren: de ploeg heeft een eigen oplossing nodig")
-        st.pyplot(fg.fig_kosten_groei(kg, titel=""), use_container_width=True)
+        toon(fg.fig_kosten_groei(kg, titel=""))
         st.markdown(kaart("Lezen", "Overwerk is per uur het goedkoopst, maar de ploeg (3 mensen) kan niet "
                           f"onbeperkt overwerken (hier max {ow_cap} uur per maand). "
                           + (f"Vanaf <b>+{omslag['groei'] * 100:.0f}% groei</b> is dat niet meer genoeg en is "
                              "(een halve of hele) extra operator nodig." if omslag
-                             else "Tot +50% groei blijft overwerk genoeg."), "oranje"),
+                             else "Tot +50% groei blijft overwerk genoeg."), "paars"),
                     unsafe_allow_html=True)
     else:
         st.markdown("## Ons advies aan de CEO")
@@ -449,20 +555,22 @@ if presentatie:
         c[0].markdown(kaart("1 · Nu invoeren", f"De startregel (scenario 2). Bespaart <b>{eur(energie_jaar)}</b> "
                             f"energie per jaar en geeft de ketel ruimte tot <b>+{vast_bij:.0f}%</b> groei. Kost niets."),
                       unsafe_allow_html=True)
-        c[1].markdown(kaart("2 · Ploeg nu", f"Overwerk in nov, jun en okt (<b>{eur(kg[0]['overwerk'])}</b> per jaar) "
-                            "en één invaller uit de zagerij opleiden voor de ketel.", "groen"),
+        c[1].markdown(kaart("2 · Ploeg ontlasten", f"Drukste maand van <b>{piek_nu_ploeg['rho_ploeg']:.0%}</b> naar "
+                            f"<b>{piek['rho_ploeg']:.0%}</b>"
+                            + (f" met: {', '.join(actief)}." if actief else ": zet maatregelen aan in de zijbalk.")
+                            + " Zonder extra mensen: werk naar stations met ruimte.", "groen"),
                       unsafe_allow_html=True)
         c[2].markdown(kaart("3 · Bij groei", (f"Vanaf <b>+{omslag['groei'] * 100:.0f}%</b> groei" if omslag else "Bij forse groei")
                             + f" is overwerk niet meer vol te houden: neem een extra operator aan "
                             f"({eur(km.kosten_fte(data.salaris_operator) / 2)} voor een halve, "
                             f"{eur(km.kosten_fte(data.salaris_operator))} voor een hele per jaar).",
-                            "oranje"), unsafe_allow_html=True)
+                            "paars"), unsafe_allow_html=True)
     st.write("")
     a, _, b = st.columns([1, 4, 1])
-    if a.button("◀ Vorige", disabled=n == 0, use_container_width=True):
+    if a.button("◀ Vorige", disabled=n == 0, width="stretch"):
         st.session_state.dia = max(0, n - 1)
         st.rerun()
-    if b.button("Volgende ▶", disabled=n == len(dias) - 1, use_container_width=True):
+    if b.button("Volgende ▶", disabled=n == len(dias) - 1, width="stretch"):
         st.session_state.dia = min(len(dias) - 1, n + 1)
         st.rerun()
     st.stop()
@@ -488,12 +596,18 @@ st.markdown(f"""
 </div>
 """, unsafe_allow_html=True)
 
-t_adv, t_vgl, t_ab, t_dag, t_jaar, t_klant, t_groei, t_gev, t_opt, t_klopt, t_uitleg = st.tabs(
-    ["Advies", "Scenario's", "A tegenover B", "Ketel per dag", "Jaarkaart en kosten", "Klant", "Groei",
-     "Gevoeligheid", "Optimaliseren", "Klopt het?", "Uitleg"])
+t_hoofd = st.tabs(["Advies", "Ketel", "Ploeg en kosten", "Fabriek en controle"])
+t_adv = t_hoofd[0]
+with t_hoofd[1]:
+    t_vgl, t_ab, t_dag, t_opt = st.tabs(["Scenario's", "A tegenover B", "Ketel per dag", "Optimaliseren"])
+with t_hoofd[2]:
+    t_ontl, t_jaar, t_groei, t_gev = st.tabs(["Ploeg ontlasten", "Jaarkaart en kosten", "Groei", "Gevoeligheid"])
+with t_hoofd[3]:
+    t_fabr, t_klant, t_klopt, t_uitleg = st.tabs(["Hele fabriek", "Klant", "Klopt het?", "Uitleg"])
 
 # ------------------------------------------------------------------ advies
 with t_adv:
+    intro("Het antwoord in één scherm: wat de gekozen startregel en de maatregelen voor de ploeg opleveren.")
     st.markdown('<div class="kpis">' + "".join([
         kpi(f"Ladingen {periode}", f"{k['ladingen']}", f"{k_nu['ladingen']}", k['ladingen'] - k_nu['ladingen']),
         kpi("Vulgraad", f"{k['vulgraad']:.0%}", f"{k_nu['vulgraad']:.0%}",
@@ -531,38 +645,149 @@ with t_adv:
     c1.markdown(kaart("De startregel", regel), unsafe_allow_html=True)
     c2.markdown(kaart("Ketel als machine",
                       f"Drukste maand {piek_k['label']}: <b>{piek_k['rho_ketel']:.0%}</b> (nu {piek_k_nu['rho_ketel']:.0%}). "
+                      f"Boven de norm van 85% vanaf <b>+{max(norm_bij, 0):.0f}% groei</b>, vast pas bij +{vast_bij:.0f}%. "
                       f"Energie per jaar: <b>{eur(jaar_lad * km.ENERGIE_PER_LADING)}</b> (nu {eur(jaar_lad_nu * km.ENERGIE_PER_LADING)}).",
                       "groen"), unsafe_allow_html=True)
-    c3.markdown(kaart("Ketelploeg blijft het knelpunt",
-                      f"{piek['label']}: <b>{piek['rho_ploeg']:.0%}</b>. De ploeg werkt 55 min per tafel, hoe vol de "
-                      f"ketel ook is. " + (f"Gekozen mensen-maatregel: <b>{eur(kosten_extra)}</b> per jaar." if kosten_extra
-                      else "Zet bij de knoppen een maatregel voor de ploeg aan."),
-                      "oranje"), unsafe_allow_html=True)
+    c3.markdown(kaart("Ketelploeg: het echte knelpunt",
+                      f"Drukste maand {piek['label']}: <b>{piek['rho_ploeg']:.0%}</b> (zonder maatregelen "
+                      f"{piek_nu_ploeg['rho_ploeg']:.0%}). Voller laden scheelt geen mensuren (55 min per tafel). "
+                      + (f"Aan: {', '.join(actief)}." if actief else "Zet bij de knoppen een maatregel voor de ploeg aan.")
+                      + (f" Extra kosten: <b>{eur(kosten_extra)}</b> per jaar." if kosten_extra else ""),
+                      "paars"), unsafe_allow_html=True)
 
-    st.markdown('<div class="sectie">Bezetting per maand: de ketel zakt, de ploeg niet</div>', unsafe_allow_html=True)
-    st.pyplot(fg.fig_jaar(jaar_nu, jaar, titel="", figsize=(13, 3.8),
-                          markeer=None if gekozen is None else MAANDEN.index(gekozen)), use_container_width=True)
+    st.markdown('<div class="sectie">Bezetting per maand: de ketel zakt door de startregel, de ploeg door de '
+                'maatregelen voor mensen</div>', unsafe_allow_html=True)
+    toon(fg.fig_jaar(jaar_nu, jaar, titel="", figsize=(13, 3.8),
+                          markeer=None if gekozen is None else MAANDEN.index(gekozen)))
     a, b = st.columns(2)
     with a:
         st.markdown('<div class="sectie">Minder, vollere ladingen</div>', unsafe_allow_html=True)
-        st.pyplot(fg.fig_ladingen(u_toon, titel="", figsize=(6.4, 3.4)), use_container_width=True)
+        toon(fg.fig_ladingen(u_toon, titel="", figsize=(6.4, 3.4)))
     with b:
         st.markdown('<div class="sectie">De rij past ruim in het vak</div>', unsafe_allow_html=True)
-        st.pyplot(fg.fig_rij([("zoals nu", u_nu_toon, fg.GRIJS), ("scenario", u_toon, fg.ACCENT)], titel="", vak=vak, figsize=(6.4, 3.4)),
-                  use_container_width=True)
+        toon(fg.fig_rij([("zoals nu", u_nu_toon, fg.GRIJS), ("scenario", u_toon, fg.ACCENT)], titel="", vak=vak, figsize=(6.4, 3.4)))
     if k["niet_gestart"] > 1 or k["wachten_max"] > 40:
         st.warning("Let op: met deze regel blijven kleine partijen lang liggen "
                    f"(langste wachttijd {k['wachten_max']:.0f} werk-uur). Kijk op 'Ketel per dag'.")
 
+# ------------------------------------------------------------------ ploeg ontlasten
+with t_ontl:
+    intro("Welke vraag: hoe krijgen we de ketelploeg onder de 100% zonder meteen iemand aan te nemen?")
+    pi = jaar_nu.index(piek_nu_ploeg)                      # drukste maand voor de ploeg
+    stappen_def = [
+        ("Invaller", dict(inval_uren=inval), "MW15 opleiden voor de ketel; die uren gaan van de zagerij af",
+         "uurloon invaller (nu al betaald op de zagerij)"),
+        ("Meetbank helpt", dict(meetbank_uren=meetbank_u), "meetbank-medewerker opleiden; meetbank zit op 15-31%",
+         "geen: uren zijn er al"),
+        ("Droogkamer → afwerking", dict(droogkamer_min=droog_min), "afwerking haalt tafels zelf uit de droogkamer (route)",
+         "geen; minuten eerst meten"),
+        ("Vooruitwerken", dict(vooruit=vooruit), "bijzettafels in rustige maanden op voorraad maken",
+         "voorraad: tafels liggen 1-3 maanden"),
+        ("ST-NO stoppen", dict(stno_stop=stno_stop), "niet meer maken dan er verkocht wordt (week 4)",
+         "bespaart juist hout en voorraad"),
+        ("Afkeur ketel ½", dict(afkeur_halveren=afkeur_half), "temperatuur en vocht per lading meten (week 4)",
+         "onbekend: eerst meten"),
+        ("Extra operator", dict(extra_fte=extra_fte), "aannemen", eur(km.kosten_fte(data.salaris_operator, extra_fte or 1))
+         + (" per fte" if not extra_fte else "")),
+        ("Overwerk", dict(overwerk_uren=overwerk_u), f"max {ow_cap} u/maand (aanname)", f"€ {kosten_ow_uur:.0f} per uur"),
+    ]
+
+    def tekort_maand(kw):
+        r = km.jaar_twin(data, k_vol["vulgraad"], groei, **kw)[pi]
+        return r["ploeg_werk"] - r["ploeg_beschikbaar"], r
+
+    kw = {}
+    t0, r0 = tekort_maand(kw)
+    stappen = [(f"{piek_nu_ploeg['label']}\nzonder", t0)]
+    vorige = t0
+    mtabel = []
+    for naam, extra, wat, kost in stappen_def:
+        kw.update(extra)
+        t, r = tekort_maand(kw)
+        stappen.append((naam.replace(" → ", "\n→ ").replace(" ", "\n", 1) if len(naam) > 12 else naam, t - vorige))
+        alleen = km.jaar_twin(data, k_vol["vulgraad"], groei, **extra)
+        basis_j = km.jaar_twin(data, k_vol["vulgraad"], groei)
+        mtabel.append({"Maatregel": naam, "Aan?": "ja" if any(extra.values()) else "nee",
+                      f"Effect {piek_nu_ploeg['label']} (u)": round(t - vorige),
+                      "Effect per jaar, los (u)": round(ploeg_tekort(alleen) - ploeg_tekort(basis_j)),
+                      "Wat is nodig": wat, "Kosten": kost})
+        vorige = t
+    eind = vorige
+    st.subheader(f"{piek_nu_ploeg['label']}: tekort van {t0:.0f} uur "
+                 + (f"wordt een overschot van {-eind:.0f} uur" if eind <= 0 else f"wordt {eind:.0f} uur")
+                 + f" (ploeg {r['rho_ploeg']:.0%})")
+    toon(fg.fig_waterval(stappen))
+    st.caption("Elke balk is wat een maatregel scheelt in de drukste maand, bovenop de vorige. Grijs met 'uit' = "
+               "knop staat uit; zet hem aan in de zijbalk onder '2 · Ketelploeg'. Groen = minder tekort.")
+    tabel(pd.DataFrame(mtabel))
+
+    st.markdown('<div class="sectie">Kunnen de andere stations het hebben?</div>', unsafe_allow_html=True)
+    if data.wk4:
+        rr = jaar[pi]
+        voor = km.stations_wk4(data, piek_nu_ploeg["maand"])
+        na = km.stations_wk4(data, piek_nu_ploeg["maand"],
+                             {"L1": -inval, "L3": rr["naar_afwerking_u"], "L4": -meetbank_u})
+        rij = [("Zagerij (geeft invaller af)", voor["L1"]["rho"], na["L1"]["rho"]),
+               ("Ketelploeg (twin)", piek_nu_ploeg["rho_ploeg"], rr["rho_ploeg"]),
+               ("Afwerking (krijgt droogkamer)", voor["L3"]["rho"], na["L3"]["rho"]),
+               ("Meetbank (leent uren uit)", voor["L4"]["rho"], na["L4"]["rho"])]
+        a, b = st.columns([1.2, 1])
+        toon(fg.fig_stations(rij), plek=a)
+        b.markdown(kaart("Zo lees je dit",
+                         f"Grijs is {piek_nu_ploeg['label']} zoals het was (week 4-logboeken; de ketelploeg uit de twin). "
+                         "Gekleurd is met de maatregelen uit de zijbalk. Zolang de andere stations onder de 85% blijven, "
+                         "verschuift het werk naar plekken waar ruimte is: de ketelploeg wordt ontlast zonder extra mensen."),
+                   unsafe_allow_html=True)
+    else:
+        st.info("Zet fabriek_week4.json naast app.py om de andere stations te zien.")
+
+# ------------------------------------------------------------------ hele fabriek
+with t_fabr:
+    intro("Welke vraag: hoe hangen de problemen uit week 4 (teak, afkeur, voorraad) samen met de ketel?")
+    fk = km.fabriek_kpis(data)
+    if not fk:
+        st.info("Zet fabriek_week4.json (de data van het directiedashboard, opdracht 4) naast app.py.")
+    else:
+        st.subheader("De hele fabriek (week 4): drie problemen raken ook de ketel")
+        st.markdown('<div class="kpis">' + "".join([
+            kpi("Teak L05 per plank", f"€ {nl(fk['teak_nu'], 2)}",
+                f"€ {nl(fk['teak_toen'], 2)} een jaar eerder", None, voor=""),
+            kpi("Afkeur 12 maanden", f"{fk['afkeur_pct']:.1%}".replace(".", ","),
+                f"{fk['afkeur_n']} tafels · doel ≤ 2%", None, voor=""),
+            kpi("Afkeur bij de ketel", f"{fk['afkeur_l2_aandeel']:.0%}",
+                f"{fk['afkeur_l2']} tafels: " + ", ".join(f"{k.lower()} {v}" for k, v in fk['redenen_l2'].items()), None, voor=""),
+            kpi("ST-NO op voorraad", f"{fk['stno_voorraad']:.0f}",
+                f"{fk['stno_dekking']:.1f} mnd dekking · {fk['stno_over']:.0f} te veel gemaakt".replace(".", ","), None, voor=""),
+            kpi("BT-EI op 0", f"{fk['bt_nul']} mnd", "van de 12 · A-artikel", None, voor=""),
+        ]) + "</div>", unsafe_allow_html=True)
+        toon(fg.fig_stations_jaar(fk["stations"], titel=""))
+        st.caption("Bezetting per station uit de productielogboeken (arbeidsuren ÷ ingeroosterd − ziek − vakantie + inval). "
+                   "Alleen de ketel komt boven de 85%; de meetbank blijft het hele jaar onder een derde.")
+        c = st.columns(3)
+        c[0].markdown(kaart("Teak duurder → geen invloed op de ketel",
+                            f"De Waal (L05) vroeg € {nl(fk['teak_nu'], 2)} per plank, 39% meer dan een jaar eerder; British "
+                            f"Hardwoods (L04) € {nl(fk['teak_alt'], 2)}. Dat raakt de marge, niet de ketel. Advies week 4: "
+                            "teak naar de beste offerte-mix."), unsafe_allow_html=True)
+        c[1].markdown(kaart("Afkeur → werk voor niets op de ketel",
+                            f"{fk['afkeur_l2']} van de {fk['afkeur_n']} afgekeurde tafels vallen af bij de ketel. "
+                            "Elke afgekeurde tafel is ketel- en ploegtijd voor niets, plus een nieuwe tafel. "
+                            "Meetvoorstel week 4: temperatuur en vocht per lading.", "oranje"), unsafe_allow_html=True)
+        c[2].markdown(kaart("ST-NO te veel, BT-EI te weinig → slimmer plannen",
+                            f"{fk['stno_over']:.0f} statafels noten gingen voor niets door de ketel, terwijl bijzettafels eiken "
+                            f"{fk['bt_nul']} maanden op 0 stonden. Plan op ABC en werk bijzettafels vooruit in rustige "
+                            "maanden: dat ontlast de ketel in de piek (zie 'Ploeg ontlasten').", "groen"),
+                      unsafe_allow_html=True)
+
 # ------------------------------------------------------------------ vergelijken
 with t_vgl:
+    intro("Welke vraag: wat doet elke startregel met ladingen, vulgraad, wachten en de rij?")
     st.subheader("Alle scenario's bij dezelfde groei")
-    tabel = []
+    stabel = []
     for naam, p in list(km.PRESETS.items()) + ([("Eigen instelling", sc)] if eigen else []):
         uu = run(data, replace(p, groei=groei))
         kk = uu.kpi(sim_maand)
         jj = km.jaar_twin(data, uu.kpi()["vulgraad"], groei)
-        tabel.append({"naam": naam, **kk,
+        stabel.append({"naam": naam, **kk,
                       "energie_jaar": sum(r["ladingen"] for r in jj) * km.ENERGIE_PER_LADING,
                       "rho_ketel_piek": max(r["rho_ketel"] for r in jj)})
     df = pd.DataFrame([{
@@ -571,19 +796,20 @@ with t_vgl:
         "Gem. wachten (werk-u)": round(r["wachten_gem"], 1), "Langste wachten (werk-u)": round(r["wachten_max"], 1),
         "Rij ketel gem. (m²)": round(r["m2_gem"], 1), "Rij ketel max (m²)": round(r["m2_max"], 0),
         "Energie per jaar (€)": round(r["energie_jaar"]), "ρ ketel drukste maand": f"{r['rho_ketel_piek']:.0%}",
-    } for r in tabel])
-    st.dataframe(df, hide_index=True, use_container_width=True)
+    } for r in stabel])
+    tabel(df)
     a, b = st.columns(2)
-    a.pyplot(fg.fig_scenarios(tabel, "ladingen", f"Ladingen in {periode}", gekozen=sc.naam))
-    b.pyplot(fg.fig_scenarios(tabel, "wachten_gem", "Gemiddeld wachten voor de ketel",
-                              " werk-u", "{:.1f}", gekozen=sc.naam))
+    toon(fg.fig_scenarios(stabel, "ladingen", f"Ladingen in {periode}", gekozen=sc.naam), plek=a)
+    toon(fg.fig_scenarios(stabel, "wachten_gem", "Gemiddeld wachten voor de ketel",
+                              " werk-u", "{:.1f}", gekozen=sc.naam), plek=b)
     a, b = st.columns(2)
-    a.pyplot(fg.fig_scenarios(tabel, "vulgraad", "Vulgraad", "", "{:.0%}", gekozen=sc.naam))
-    b.pyplot(fg.fig_scenarios(tabel, "m2_max", "Rij ketel op de drukste avond", " m²",
-                              gekozen=sc.naam, grens=vak))
+    toon(fg.fig_scenarios(stabel, "vulgraad", "Vulgraad", "", "{:.0%}", gekozen=sc.naam), plek=a)
+    toon(fg.fig_scenarios(stabel, "m2_max", "Rij ketel op de drukste avond", " m²",
+                              gekozen=sc.naam, grens=vak), plek=b)
 
 # ------------------------------------------------------------------ A tegenover B
 with t_ab:
+    intro("Welke vraag: hoe verschillen twee startregels, naast elkaar?")
     st.subheader("Twee startregels naast elkaar")
     opties = list(km.PRESETS) + (["Eigen instelling"] if eigen else [])
     a, b = st.columns(2)
@@ -608,17 +834,15 @@ with t_ab:
         kpi("Energie per jaar", eur(eb), eur(ea), round(eb - ea), voor="A: "),
     ]) + "</div>", unsafe_allow_html=True)
     st.caption("De grote getallen zijn scenario B; daaronder A en het verschil (groen = B is beter).")
-    st.pyplot(fg.fig_rij([(f"A · {na}", alleen_maand(ua, sim_maand), fg.GRIJS),
-                          (f"B · {nb}", alleen_maand(ub, sim_maand), fg.ACCENT)], vak=vak, figsize=(13, 3.4)),
-              use_container_width=True)
+    toon(fg.fig_rij([(f"A · {na}", alleen_maand(ua, sim_maand), fg.GRIJS),
+                          (f"B · {nb}", alleen_maand(ub, sim_maand), fg.ACCENT)], vak=vak, figsize=(13, 3.4)))
     a, b = st.columns(2)
-    a.pyplot(fg.fig_ladingen(alleen_maand(ua, sim_maand), titel=f"A · {na}", figsize=(6.4, 3.4)),
-             use_container_width=True)
-    b.pyplot(fg.fig_ladingen(alleen_maand(ub, sim_maand), titel=f"B · {nb}", figsize=(6.4, 3.4)),
-             use_container_width=True)
+    toon(fg.fig_ladingen(alleen_maand(ua, sim_maand), titel=f"A · {na}", figsize=(6.4, 3.4)), plek=a)
+    toon(fg.fig_ladingen(alleen_maand(ub, sim_maand), titel=f"B · {nb}", figsize=(6.4, 3.4)), plek=b)
 
 # ------------------------------------------------------------------ per dag
 with t_dag:
+    intro("Welke vraag: hoe ziet de startregel er dag voor dag uit? Schuif of druk op Afspelen.")
     st.markdown('<div class="sectie">Dag voor dag afspelen</div>', unsafe_allow_html=True)
     dagen = [r[0] for r in u_toon.rij_per_dag]
     if "dag_i" not in st.session_state or st.session_state.dag_i >= len(dagen):
@@ -628,40 +852,39 @@ with t_dag:
                              format_func=lambda i: f"{dagen[i]:%d-%m}",
                              help="Schuif door de werkdagen, of druk op Afspelen.")
     st.session_state.dag_i = dag_i
-    speel = c2.button("▶ Afspelen", use_container_width=True, help="Loopt vanaf de gekozen dag door tot het eind.")
-    if c3.button("⟲ Begin", use_container_width=True):
+    speel = c2.button("▶ Afspelen", width="stretch", help="Loopt vanaf de gekozen dag door tot het eind.")
+    if c3.button("⟲ Begin", width="stretch"):
         st.session_state.dag_i = 0
         st.rerun()
     vak_dag = st.empty()
     if speel:
         for i in range(dag_i, len(dagen)):
             f = fg.fig_dag(u_toon, i, sc, vak=vak)
-            vak_dag.pyplot(f, use_container_width=True)
-            fg.plt.close(f)
+            toon(f, plek=vak_dag)
             time.sleep(0.35)
         st.session_state.dag_i = len(dagen) - 1
     else:
-        vak_dag.pyplot(fg.fig_dag(u_toon, dag_i, sc, vak=vak), use_container_width=True)
+        toon(fg.fig_dag(u_toon, dag_i, sc, vak=vak), plek=vak_dag)
     st.caption("Links: hoeveel tafels per houtsoort om 15:30 in Rij ketel staan, met het minimum en de doelvulling. "
                "Rechts: het verloop van Rij ketel; de oranje stip is de gekozen dag.")
     st.divider()
-    st.subheader(f"{k['ladingen']} ladingen, gemiddeld {k['vulgraad'] * 24:.1f} van de 24 plekken gevuld")
-    st.pyplot(fg.fig_ladingen(u_toon))
-    st.pyplot(fg.fig_rij([("zoals nu", u_nu_toon, fg.GRIJS), (sc.naam, u_toon, fg.ACCENT)], vak=vak))
+    st.subheader(f"{k['ladingen']} ladingen, gemiddeld {nl(k['vulgraad'] * 24, 1)} van de 24 plekken gevuld")
+    toon(fg.fig_ladingen(u_toon))
+    toon(fg.fig_rij([("zoals nu", u_nu_toon, fg.GRIJS), (sc.naam, u_toon, fg.ACCENT)], vak=vak))
     with st.expander("Wachttijd per partij"):
-        st.dataframe(pd.DataFrame([{
+        tabel(pd.DataFrame([{
             "Partij": p["nr"], "Houtsoort": km.HOUTSOORT[p["hout"]], "Tafels": p["tafels"],
             "Klaar voor ketel": p["aankomst"].strftime("%d-%m %H:%M"),
             "In de ketel": p["start"].strftime("%d-%m %H:%M"), "Wachten (werk-u)": round(p["wachten"], 1)}
-            for p in sorted(u_toon.partijen, key=lambda p: -p["wachten"])]),
-            hide_index=True, use_container_width=True)
+            for p in sorted(u_toon.partijen, key=lambda p: -p["wachten"])]))
 
 # ------------------------------------------------------------------ jaar
 with t_jaar:
+    intro("Welke vraag: hoe druk zijn de ketel en de ploeg per maand, en wanneer is een extra operator goedkoper?")
     piek = max(jaar, key=lambda r: r["rho_ploeg"])
-    st.subheader(f"De ploeg is het knelpunt: {piek['label']} {piek['rho_ploeg']:.0%}, "
+    st.subheader(f"Ketelploeg in de drukste maand: {piek['label']} {piek['rho_ploeg']:.0%}, "
                  f"de ketel zelf hoogstens {max(r['rho_ketel'] for r in jaar):.0%}")
-    st.pyplot(fg.fig_jaar(jaar_nu, jaar, markeer=None if gekozen is None else MAANDEN.index(gekozen)))
+    toon(fg.fig_jaar(jaar_nu, jaar, markeer=None if gekozen is None else MAANDEN.index(gekozen)))
     rows = []
     for r, r0 in zip(jaar, jaar_nu_ploeg):
         tekort = max(0.0, r0["ploeg_werk"] - r0["ploeg_beschikbaar"])
@@ -673,25 +896,26 @@ with t_jaar:
                      "Ziek L2 (u)": r["ziek"],
                      "Tekort zonder maatregel (u)": round(tekort),
                      "ρ ploeg met maatregel": f"{r['rho_ploeg']:.0%}"})
-    st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+    tabel(pd.DataFrame(rows))
     tekort_jaar = sum(max(0.0, r["ploeg_werk"] - r["ploeg_beschikbaar"]) for r in jaar_nu_ploeg)
     c = st.columns(3)
     c[0].metric("Tekort ploeg per jaar (zonder maatregel)", f"{tekort_jaar:.0f} uur")
     c[1].metric("Opvangen met overwerk", eur(tekort_jaar * kosten_ow_uur))
     c[2].metric("Opvangen met 1 extra operator", eur(km.kosten_fte(data.salaris_operator)))
     st.markdown('<div class="sectie">Beslismoment: overwerk of een extra operator?</div>', unsafe_allow_html=True)
-    st.pyplot(fg.fig_kosten_groei(kg, titel=""), use_container_width=True)
+    toon(fg.fig_kosten_groei(kg, titel=""))
     st.caption("Per groeipercentage de jaarkosten om de ketelploeg op hoogstens 100% te krijgen. "
                "Het tekort dat overblijft, wordt met overwerk opgevangen (met de gekozen toeslag). "
                f"Stippellijn = niet haalbaar: in de drukste maand is dan meer dan {ow_cap} uur overwerk nodig. "
                + (f"Vanaf +{omslag['groei'] * 100:.0f}% groei is alleen overwerk niet meer genoeg."
                   if omslag else "Tot +50% groei blijft alleen overwerk haalbaar."))
     st.caption(f"Uurloon operator ketel (MW06, € {data.salaris_operator:.0f}/maand) incl. 30% werkgeverslasten: "
-               f"€ {uurloon:.2f}; met overwerktoeslag {toeslag:.0%}: € {kosten_ow_uur:.2f}. "
+               f"€ {nl(uurloon, 2)}; met overwerktoeslag {toeslag:.0%}: € {nl(kosten_ow_uur, 2)}. "
                "Fte-kosten: bruto maandsalaris × 12,96 × 1,3 (hoorcollege week 5).")
 
 # ------------------------------------------------------------------ klant
 with t_klant:
+    intro("Welke vraag: merkt de klant iets van de nieuwe startregel?")
     extra_u, extra_d, orders = km.klant_effect(data, u_nu, u)
     wacht = [o for o in orders if not o["uit_voorraad"]]
     nu_ok = sum(o["op_tijd"] for o in orders)
@@ -713,34 +937,37 @@ with t_klant:
                       "Dit is een schatting: de vrachtwagen rijdt volgens een vast schema, dus soms valt een order "
                       "net wel of net niet in een eerdere rit."), unsafe_allow_html=True)
     with st.expander("Orders die op een partij wachten"):
-        st.dataframe(pd.DataFrame([{
+        tabel(pd.DataFrame([{
             "Order": o["nr"], "Product": o["code"], "Aantal": o["aantal"],
             "Besteld": o["besteld"].strftime("%d-%m"), "Beloofd": o["beloofd"].strftime("%d-%m"),
             "Geleverd": o["geleverd"].strftime("%d-%m"), "Op tijd nu": "ja" if o["op_tijd"] else "nee",
             "Marge (dagen)": round(o["marge_dagen"], 1),
             "Op tijd met scenario": "ja" if o["op_tijd_nieuw"] else "nee"} for o in
-            sorted(wacht, key=lambda o: o["marge_dagen"])]), hide_index=True, use_container_width=True)
+            sorted(wacht, key=lambda o: o["marge_dagen"])]))
 
 # ------------------------------------------------------------------ optimaliseren
 with t_opt:
+    intro("Welke vraag: welke startregel kost de minste ladingen binnen een grens voor het wachten?")
     st.subheader("Welke startregel kost de minste ladingen, zonder dat het wachten uit de hand loopt?")
     a, b = st.columns(2)
-    lim = a.slider("Gemiddeld wachten mag hoogstens (werk-uren)", 3.0, 12.0, 6.0, step=0.5)
+    lim = a.select_slider("Gemiddeld wachten mag hoogstens (werk-uren)", [x / 2 for x in range(6, 25)], 6.0,
+                          format_func=lambda v: nl(v, 1))
     min_o = b.slider("Minimum tafels (harde voorwaarde)", 1, 6, 3)
     beste, rooster = optimaliseer(data, groei, lim, vak, min_o, (7.0, 11.0))
     if beste:
         st.success(f"Beste regel bij groei {groei:.0%}: start bij **{beste['doel']} tafels**, of als de oudste "
                    f"partij **{beste['max_wacht']} werk-uur** wacht. Dat geeft **{beste['ladingen']} ladingen** "
                    f"(nu {k_nu['ladingen']}), vulgraad {beste['vulgraad']:.0%}, gemiddeld "
-                   f"{beste['wachten_gem']:.1f} werk-uur wachten, Rij ketel hoogstens {beste['m2_max']:.0f} m².")
+                   f"{nl(beste['wachten_gem'], 1)} werk-uur wachten, Rij ketel hoogstens {beste['m2_max']:.0f} m².")
     else:
         st.error("Geen enkele regel haalt deze grens. Maak de grens ruimer.")
-    st.pyplot(fg.fig_optimalisatie(rooster, beste))
+    toon(fg.fig_optimalisatie(rooster, beste))
     st.caption("Vet = haalt alle eisen (gemiddeld wachten, vak, niets blijft liggen). Lichtgrijs = haalt ze niet. "
                "Oranje kader = beste regel. Startmomenten 07:00 en 11:00, geen overwerkladingen.")
 
 # ------------------------------------------------------------------ groei
 with t_groei:
+    intro("Welke vraag: houdt de regel stand als de vraag groeit, en hoe zeker is dat?")
     st.subheader("Bij groei houdt de nieuwe regel de ketel langer uit de rij")
     rijen = []
     for g in [0, .1, .2, .3, .4, .5]:
@@ -750,26 +977,26 @@ with t_groei:
                       "nu_wachten": a1["wachten_gem"], "sc_wachten": b1["wachten_gem"],
                       "nu_m2": a1["m2_max"], "sc_m2": b1["m2_max"],
                       "nu_vul": a1["vulgraad"], "sc_vul": b1["vulgraad"]})
-    st.pyplot(fg.fig_groei(rijen))
-    st.dataframe(pd.DataFrame([{
+    toon(fg.fig_groei(rijen))
+    tabel(pd.DataFrame([{
         "Groei": f"{r['groei']:.0%}", "Ladingen nu": r["nu_ladingen"], "Ladingen scenario": r["sc_ladingen"],
         "Vulgraad nu": f"{r['nu_vul']:.0%}", "Vulgraad scenario": f"{r['sc_vul']:.0%}",
         "Wachten nu (werk-u)": round(r["nu_wachten"], 1), "Wachten scenario (werk-u)": round(r["sc_wachten"], 1),
-        "Rij max nu (m²)": r["nu_m2"], "Rij max scenario (m²)": r["sc_m2"]} for r in rijen]),
-        hide_index=True, use_container_width=True)
+        "Rij max nu (m²)": r["nu_m2"], "Rij max scenario (m²)": r["sc_m2"]} for r in rijen]))
     st.markdown('<div class="sectie">Hoe zeker is dit? Tien keer gesimuleerd per groeistap</div>',
                 unsafe_allow_html=True)
-    bb = bandbreedte(data, replace(sc, groei=0), replace(nu_sc, groei=0), sim_maand)
+    bb = bandbreedte_cached(data, astuple(replace(sc, groei=0)), astuple(replace(nu_sc, groei=0)), sim_maand)
     a, b, c = st.columns(3)
-    a.pyplot(fg.fig_bandbreedte(bb, "ladingen", "ladingen", f"Ladingen {periode}"), use_container_width=True)
-    b.pyplot(fg.fig_bandbreedte(bb, "wachten", "werk-uur", "Gem. wachten"), use_container_width=True)
-    c.pyplot(fg.fig_bandbreedte(bb, "m2", "m²", "Rij ketel, drukste avond"), use_container_width=True)
+    toon(fg.fig_bandbreedte(bb, "ladingen", "ladingen", f"Ladingen {periode}"), plek=a)
+    toon(fg.fig_bandbreedte(bb, "wachten", "werk-uur", "Gem. wachten"), plek=b)
+    toon(fg.fig_bandbreedte(bb, "m2", "m²", "Rij ketel, drukste avond"), plek=c)
     st.caption("Bij groei worden er willekeurig extra partijen bijgemaakt. Elke groeistap is 10 keer gesimuleerd "
                "met een andere loting: de lijn is het gemiddelde, het vlak de laagste tot hoogste uitkomst. "
                "Overlappen de vlakken niet, dan is het verschil geen toeval.")
 
 # ------------------------------------------------------------------ gevoeligheid
 with t_gev:
+    intro("Welke vraag: welke aanname bepaalt de uitkomst het meest?")
     st.subheader("Welke aanname maakt het meeste verschil?")
     uitkomst = st.radio("Uitkomst", ["Kosten per jaar: energie + overwerk (€)", "Ladingen sep-okt",
                                      "Gem. wachten ketel (werk-u)", "Bezetting ploeg drukste maand (%)"],
@@ -782,7 +1009,7 @@ with t_gev:
         ("Doelvulling (tafels)", lambda f: evalueer(data, _sc(doel_tafels=max(sc.min_tafels, min(24, round(sc.doel_tafels * f))))),
          lambda f: f"{max(sc.min_tafels, min(24, round(sc.doel_tafels * f)))} tafels"),
         ("Max wachten (werk-u)", lambda f: evalueer(data, _sc(max_wacht=sc.max_wacht * f)),
-         lambda f: f"{sc.max_wacht * f:g} u"),
+         lambda f: f"{nl(sc.max_wacht * f, 1)} u"),
         ("Groei van de vraag", lambda f: evalueer(data, _sc(groei=max(0.0, groei + (f - 1) / 2))),
          lambda f: f"{max(0.0, groei + (f - 1) / 2):.0%}"),
         ("Ploegtijd per tafel (55 min)", lambda f: evalueer(data, sc, min_per_tafel=55 * f),
@@ -796,13 +1023,14 @@ with t_gev:
     ]
     for naam, fn, lab in proeven:
         var.append((naam, fn(0.8)[uitkomst], fn(1.2)[uitkomst], lab(0.8), lab(1.2)))
-    st.pyplot(fg.fig_tornado(var, basis_w, uitkomst, titel=""), use_container_width=True)
+    toon(fg.fig_tornado(var, basis_w, uitkomst, titel=""))
     top = max(var, key=lambda r: abs(r[2] - r[1]))
     st.caption(f"Bovenaan staat de aanname met de meeste invloed: **{top[0]}**. Groen = de uitkomst wordt lager, "
                "oranje = hoger. Groei is ±10 procentpunt. Ziekte: 80% en 120% van de ziekte-uren uit blad Beschikbaar.")
 
 # ------------------------------------------------------------------ klopt het
 with t_klopt:
+    intro("Welke vraag: kunnen we de simulatie vertrouwen? Ze wordt naast de echte data gelegd.")
     st.subheader("De simulatie doet het verleden goed na")
     u0 = run(data, km.PRESETS["0 · Zoals nu"])
     val = km.valideer(data, u0)
@@ -814,19 +1042,20 @@ with t_klopt:
         kpi("Gem. wachten", f"{val[5]['simulatie']:.1f} u".replace(".", ","), f"data {val[5]['data']:.1f} u".replace(".", ","), None, voor=""),
         kpi("Rij ketel gem.", f"{val[6]['simulatie']:.1f} m²".replace(".", ","), f"data {val[6]['data']:.1f} m²".replace(".", ","), None, voor=""),
     ]) + "</div>", unsafe_allow_html=True)
-    st.pyplot(fg.fig_validatie(val, titel=""), use_container_width=True)
+    toon(fg.fig_validatie(val, titel=""))
     st.caption("Scenario 0 (de huidige werkwijze nagebootst) naast ketelladingen.csv, de eventlog en de vloerdata. "
                "De drukste avond wijkt het meest af (21 tegen 24 m²): de simulatie telt alleen partijen die al "
                "klaar zijn voor de ketel, de vloer ook pallets die er net worden neergezet.")
     if data.klopt_het:
         st.markdown('<div class="sectie">En de Excel-twin zelf?</div>', unsafe_allow_html=True)
-        st.pyplot(fg.fig_klopt_stations(data.klopt_het, titel=""), use_container_width=True)
+        toon(fg.fig_klopt_stations(data.klopt_het, titel=""))
         st.caption("Uit blad KloptHet: de wachtrij-formule tegenover de eventlog. Bij de ketel zat de formule er "
                    "13,1 tegen 4,7 werk-uur naast, omdat de ketel per lading werkt. Daarom rekent dit dashboard de "
                    "ketel lading voor lading na in plaats van met de formule.")
 
 # ------------------------------------------------------------------ uitleg
 with t_uitleg:
+    intro("Hoe het dashboard rekent, en welke aannames erin zitten.")
     echt = data.echte_ladingen
     k0 = run(data, km.PRESETS["0 · Zoals nu"]).kpi()
     st.markdown(f"""
@@ -846,7 +1075,7 @@ ketel-voorman per houtsoort hoeveel tafels er wachten, en past de **startregel**
 oudste 4 werk-uur wacht. Dat geeft **{k0['ladingen']} ladingen**
 tegen **{len(echt)}** in ketelladingen.csv, een vulgraad van
 **{k0['vulgraad']:.0%}** (data: {sum(e[2] for e in echt) / len(echt) / 24:.0%})
-en **{k0['wachten_gem']:.1f} werk-uur** wachten (eventlog, zelfde
+en **{nl(k0['wachten_gem'], 1)} werk-uur** wachten (eventlog, zelfde
 rekenwijze: 4,0). Rij ketel komt uit op hoogstens {k0['m2_max']:.0f} m²
 (vloer einde dag: 24 m²).
 
@@ -858,7 +1087,8 @@ van het scenario). ρ ketel = ladingen × 4 uur ÷ (werkdagen × 2 × 4 uur). ρ
 beschikbare uren (blad Beschikbaar) plus de knoppen voor mensen.
 
 ### Wat staat waar?
-- **Advies**: de conclusie in één scherm. **Scenario's** en **A tegenover B**: startregels vergelijken.
+- **Advies**: de conclusie in één scherm. **Ploeg ontlasten**: wat elke maatregel voor de ploeg scheelt.
+- **Hele fabriek**: de getallen uit week 4 (teak, afkeur, ST-NO, BT-EI) en wat ze met de ketel te maken hebben. **Scenario's** en **A tegenover B**: startregels vergelijken.
 - **Ketel per dag**: elke lading, en dag voor dag afspelen hoe Rij ketel volloopt.
 - **Jaarkaart en kosten**: bezetting per maand en het beslismoment overwerk of extra operator.
 - **Klant**: wat de regel doet met de doorlooptijd en de orders die op tijd zijn.
@@ -876,3 +1106,12 @@ beschikbare uren (blad Beschikbaar) plus de knoppen voor mensen.
   op hun echte starttijd.
 - Partijen die eind oktober nog wachten, tellen niet mee in het wachten (rand van de periode).
 """)
+
+# ------------------------------------------------------------------ voetregel op elke pagina
+for _t in t_hoofd:
+    with _t:
+        st.markdown(f'<div class="voet">Tafelfabriek · groep 11 (Koen Gutter, Justin Smit, Ryan de Jong) · '
+                    f'ketel-dashboard versie 4 · bronnen: Groep11_Twin_Tafelfabriek.xlsx (eventlog sep-okt 2026, '
+                    f'{len(data.partijen)} partijen, {len(data.echte_ladingen)} ketelladingen; twin nov 2025-okt 2026)'
+                    + (" en het directiedashboard van week 4" if data.wk4 else "") + '</div>',
+                    unsafe_allow_html=True)
