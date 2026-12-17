@@ -11,6 +11,7 @@ Het Excel-bestand Groep11_Twin_Tafelfabriek.xlsx moet in dezelfde map staan
 from __future__ import annotations
 
 import io
+import re
 import os
 import time
 from dataclasses import replace, astuple
@@ -68,6 +69,12 @@ def tabel(df, plek=None):
             df[kol] = df[kol].map(lambda v: "" if pd.isna(v) else fg.nl(v, 0 if heel else (2 if abs(v) < 10 and
                                   round(v, 1) != round(v, 2) else 1)))
     (plek or st).dataframe(df, hide_index=True, width="stretch")
+
+
+def onder(tekst):
+    """toelichting onder een grafiek (zwart, kleiner)"""
+    tekst = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", tekst)
+    st.markdown(f'<div class="onder">{tekst}</div>', unsafe_allow_html=True)
 
 
 def intro(tekst):
@@ -198,9 +205,15 @@ h1, h2, h3 {letter-spacing: -0.01em;}
 [data-testid="stExpander"] details {border-radius: 10px;}
 .main [data-testid="stExpander"] summary p {color: #191919 !important; font-weight: 600;}
 .kaart.paars {border-left-color: #7c4dbd;}
-.intro {color: #555; font-size: .95rem; margin: 2px 0 12px 0; padding: 8px 12px; background: #f6f8fb;
+.onder {color: #191919; font-size: .88rem; line-height: 1.45; margin: 2px 0 14px 0;}
+.intro {color: #191919; font-size: .95rem; margin: 2px 0 12px 0; padding: 8px 12px; background: #f6f8fb;
         border-radius: 8px; border-left: 3px solid #257de0;}
-.voet {margin-top: 36px; padding-top: 10px; border-top: 1px solid #e6e8ec; color: #888; font-size: .78rem;}
+.voet {margin-top: 36px; padding-top: 10px; border-top: 1px solid #e6e8ec; color: #191919; font-size: .78rem;}
+/* tekst rond de grafieken zwart */
+[data-testid="stMain"] [data-testid="stCaptionContainer"], [data-testid="stMain"] [data-testid="stCaptionContainer"] p,
+[data-testid="stMain"] [data-testid="stWidgetLabel"] p, [data-testid="stMain"] .stRadio label p,
+[data-testid="stMain"] [data-testid="stMetricLabel"] p {color: #191919 !important;}
+.kpi .lab, .kpi .was, .kaart p {color: #191919 !important;}
 .stTabs .stTabs [data-baseweb="tab"] {height: 36px; font-weight: 500; font-size: .92rem;}
 .stTabs .stTabs [data-baseweb="tab-list"] {margin-bottom: 6px;}
 @media (max-width: 1100px) {.kpis {grid-template-columns: repeat(3, 1fr);}}
@@ -717,7 +730,7 @@ with t_ontl:
                  + (f"wordt een overschot van {-eind:.0f} uur" if eind <= 0 else f"wordt {eind:.0f} uur")
                  + f" (ploeg {r['rho_ploeg']:.0%})")
     toon(fg.fig_waterval(stappen))
-    st.caption("Elke balk is wat een maatregel scheelt in de drukste maand, bovenop de vorige. Grijs met 'uit' = "
+    onder("Elke balk is wat een maatregel scheelt in de drukste maand, bovenop de vorige. Grijs met 'uit' = "
                "knop staat uit; zet hem aan in de zijbalk onder '2 · Ketelploeg'. Groen = minder tekort.")
     tabel(pd.DataFrame(mtabel))
 
@@ -761,7 +774,7 @@ with t_fabr:
             kpi("BT-EI op 0", f"{fk['bt_nul']} mnd", "van de 12 · A-artikel", None, voor=""),
         ]) + "</div>", unsafe_allow_html=True)
         toon(fg.fig_stations_jaar(fk["stations"], titel=""))
-        st.caption("Bezetting per station uit de productielogboeken (arbeidsuren ÷ ingeroosterd − ziek − vakantie + inval). "
+        onder("Bezetting per station uit de productielogboeken (arbeidsuren ÷ ingeroosterd − ziek − vakantie + inval). "
                    "Alleen de ketel komt boven de 85%; de meetbank blijft het hele jaar onder een derde.")
         c = st.columns(3)
         c[0].markdown(kaart("Teak duurder → geen invloed op de ketel",
@@ -833,7 +846,7 @@ with t_ab:
             round(kb['wachten_max'] - ka['wachten_max']), eenheid=" u", voor="A: "),
         kpi("Energie per jaar", eur(eb), eur(ea), round(eb - ea), voor="A: "),
     ]) + "</div>", unsafe_allow_html=True)
-    st.caption("De grote getallen zijn scenario B; daaronder A en het verschil (groen = B is beter).")
+    onder("De grote getallen zijn scenario B; daaronder A en het verschil (groen = B is beter).")
     toon(fg.fig_rij([(f"A · {na}", alleen_maand(ua, sim_maand), fg.GRIJS),
                           (f"B · {nb}", alleen_maand(ub, sim_maand), fg.ACCENT)], vak=vak, figsize=(13, 3.4)))
     a, b = st.columns(2)
@@ -865,7 +878,7 @@ with t_dag:
         st.session_state.dag_i = len(dagen) - 1
     else:
         toon(fg.fig_dag(u_toon, dag_i, sc, vak=vak), plek=vak_dag)
-    st.caption("Links: hoeveel tafels per houtsoort om 15:30 in Rij ketel staan, met het minimum en de doelvulling. "
+    onder("Links: hoeveel tafels per houtsoort om 15:30 in Rij ketel staan, met het minimum en de doelvulling. "
                "Rechts: het verloop van Rij ketel; de oranje stip is de gekozen dag.")
     st.divider()
     st.subheader(f"{k['ladingen']} ladingen, gemiddeld {nl(k['vulgraad'] * 24, 1)} van de 24 plekken gevuld")
@@ -904,12 +917,12 @@ with t_jaar:
     c[2].metric("Opvangen met 1 extra operator", eur(km.kosten_fte(data.salaris_operator)))
     st.markdown('<div class="sectie">Beslismoment: overwerk of een extra operator?</div>', unsafe_allow_html=True)
     toon(fg.fig_kosten_groei(kg, titel=""))
-    st.caption("Per groeipercentage de jaarkosten om de ketelploeg op hoogstens 100% te krijgen. "
+    onder("Per groeipercentage de jaarkosten om de ketelploeg op hoogstens 100% te krijgen. "
                "Het tekort dat overblijft, wordt met overwerk opgevangen (met de gekozen toeslag). "
                f"Stippellijn = niet haalbaar: in de drukste maand is dan meer dan {ow_cap} uur overwerk nodig. "
                + (f"Vanaf +{omslag['groei'] * 100:.0f}% groei is alleen overwerk niet meer genoeg."
                   if omslag else "Tot +50% groei blijft alleen overwerk haalbaar."))
-    st.caption(f"Uurloon operator ketel (MW06, € {data.salaris_operator:.0f}/maand) incl. 30% werkgeverslasten: "
+    onder(f"Uurloon operator ketel (MW06, € {data.salaris_operator:.0f}/maand) incl. 30% werkgeverslasten: "
                f"€ {nl(uurloon, 2)}; met overwerktoeslag {toeslag:.0%}: € {nl(kosten_ow_uur, 2)}. "
                "Fte-kosten: bruto maandsalaris × 12,96 × 1,3 (hoorcollege week 5).")
 
@@ -962,7 +975,7 @@ with t_opt:
     else:
         st.error("Geen enkele regel haalt deze grens. Maak de grens ruimer.")
     toon(fg.fig_optimalisatie(rooster, beste))
-    st.caption("Vet = haalt alle eisen (gemiddeld wachten, vak, niets blijft liggen). Lichtgrijs = haalt ze niet. "
+    onder("Vet = haalt alle eisen (gemiddeld wachten, vak, niets blijft liggen). Lichtgrijs = haalt ze niet. "
                "Oranje kader = beste regel. Startmomenten 07:00 en 11:00, geen overwerkladingen.")
 
 # ------------------------------------------------------------------ groei
@@ -990,7 +1003,7 @@ with t_groei:
     toon(fg.fig_bandbreedte(bb, "ladingen", "ladingen", f"Ladingen {periode}"), plek=a)
     toon(fg.fig_bandbreedte(bb, "wachten", "werk-uur", "Gem. wachten"), plek=b)
     toon(fg.fig_bandbreedte(bb, "m2", "m²", "Rij ketel, drukste avond"), plek=c)
-    st.caption("Bij groei worden er willekeurig extra partijen bijgemaakt. Elke groeistap is 10 keer gesimuleerd "
+    onder("Bij groei worden er willekeurig extra partijen bijgemaakt. Elke groeistap is 10 keer gesimuleerd "
                "met een andere loting: de lijn is het gemiddelde, het vlak de laagste tot hoogste uitkomst. "
                "Overlappen de vlakken niet, dan is het verschil geen toeval.")
 
@@ -1025,7 +1038,7 @@ with t_gev:
         var.append((naam, fn(0.8)[uitkomst], fn(1.2)[uitkomst], lab(0.8), lab(1.2)))
     toon(fg.fig_tornado(var, basis_w, uitkomst, titel=""))
     top = max(var, key=lambda r: abs(r[2] - r[1]))
-    st.caption(f"Bovenaan staat de aanname met de meeste invloed: **{top[0]}**. Groen = de uitkomst wordt lager, "
+    onder(f"Bovenaan staat de aanname met de meeste invloed: **{top[0]}**. Groen = de uitkomst wordt lager, "
                "oranje = hoger. Groei is ±10 procentpunt. Ziekte: 80% en 120% van de ziekte-uren uit blad Beschikbaar.")
 
 # ------------------------------------------------------------------ klopt het
@@ -1043,13 +1056,13 @@ with t_klopt:
         kpi("Rij ketel gem.", f"{val[6]['simulatie']:.1f} m²".replace(".", ","), f"data {val[6]['data']:.1f} m²".replace(".", ","), None, voor=""),
     ]) + "</div>", unsafe_allow_html=True)
     toon(fg.fig_validatie(val, titel=""))
-    st.caption("Scenario 0 (de huidige werkwijze nagebootst) naast ketelladingen.csv, de eventlog en de vloerdata. "
+    onder("Scenario 0 (de huidige werkwijze nagebootst) naast ketelladingen.csv, de eventlog en de vloerdata. "
                "De drukste avond wijkt het meest af (21 tegen 24 m²): de simulatie telt alleen partijen die al "
                "klaar zijn voor de ketel, de vloer ook pallets die er net worden neergezet.")
     if data.klopt_het:
         st.markdown('<div class="sectie">En de Excel-twin zelf?</div>', unsafe_allow_html=True)
         toon(fg.fig_klopt_stations(data.klopt_het, titel=""))
-        st.caption("Uit blad KloptHet: de wachtrij-formule tegenover de eventlog. Bij de ketel zat de formule er "
+        onder("Uit blad KloptHet: de wachtrij-formule tegenover de eventlog. Bij de ketel zat de formule er "
                    "13,1 tegen 4,7 werk-uur naast, omdat de ketel per lading werkt. Daarom rekent dit dashboard de "
                    "ketel lading voor lading na in plaats van met de formule.")
 

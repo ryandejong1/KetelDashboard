@@ -11,7 +11,7 @@ from ketel_model import HOUTSOORT, VAK_RIJ_KETEL, CAP_TAFELS
 
 # ---------------------------------------------------------------- kleuren (één betekenis per kleur)
 TEKST = "#191919"
-TEKST2 = "#666666"
+TEKST2 = "#191919"   # ook hulplijnen en hun tekst zwart
 GRID = "#ececec"
 ACCENT = "#257de0"      # ketel / gekozen scenario
 GRIJS = "#b9b9b9"       # vergelijking: zoals nu
@@ -43,12 +43,15 @@ def _opmaak(fig, titel="", hoogte=340, legenda=True, marge_r=20):
         title=dict(text=f"<b>{titel}</b>" if titel else None, x=0, xanchor="left", y=0.985, yanchor="top",
                    yref="container", font=dict(size=14)),
         margin=dict(l=10, r=marge_r, t=(82 if legenda else 50) if titel else 34, b=10),
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0, font=dict(size=11)),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0, font=dict(size=11, color=TEKST)),
         showlegend=legenda, hoverlabel=dict(bgcolor="white", font_size=12),
         plot_bgcolor="white", paper_bgcolor="white",
     )
-    fig.update_xaxes(gridcolor=GRID, zeroline=False, linecolor="#dddddd")
-    fig.update_yaxes(gridcolor=GRID, zeroline=False, linecolor="#dddddd")
+    zwart = dict(color=TEKST)
+    fig.update_xaxes(gridcolor=GRID, zeroline=False, linecolor="#bbbbbb", tickfont=zwart, title_font=zwart)
+    fig.update_yaxes(gridcolor=GRID, zeroline=False, linecolor="#bbbbbb", tickfont=zwart, title_font=zwart)
+    fig.update_annotations(font_color=TEKST)
+    fig.update_coloraxes(colorbar_tickfont=zwart)
     return fig
 
 
@@ -152,7 +155,7 @@ def fig_optimalisatie(rooster, beste=None, titel="Ladingen per startregel (sep-o
     y = [f"{m:g} u" for m in mws]
     alle = [r["ladingen"] for r in rooster]
     fig = go.Figure()
-    fig.add_heatmap(z=Zniet, x=x, y=y, customdata=H, texttemplate="%{z}", textfont=dict(color="#9a9a9a", size=10),
+    fig.add_heatmap(z=Zniet, x=x, y=y, customdata=H, texttemplate="%{z}", textfont=dict(color="#555555", size=10),
                     colorscale=[[0, "#f3f3f3"], [1, "#f3f3f3"]], showscale=False, xgap=1, ygap=1,
                     hovertemplate="%{customdata}<extra></extra>")
     fig.add_heatmap(z=Zok, x=x, y=y, customdata=H, texttemplate="<b>%{z}</b>", textfont=dict(size=11),
