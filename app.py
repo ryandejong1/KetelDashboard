@@ -327,10 +327,11 @@ with st.sidebar.expander("1 · Startregel van de ketel", expanded=eigen):
             ow_drempel = st.session_state["ow_drempel"]
 
 with st.sidebar.expander("2 · Ketelploeg (mensen)", expanded=False):
-    inval = st.slider("Invaller opgeleid voor de ketel (uur/maand)", 0, 120, step=10, key="inval",
-                      help="Nu kan geen invaller de ketel bedienen (inval L2 = 0 uur). MW15 doet nu ongeveer "
-                           "120 uur per maand inval op de zagerij, die in nov op 55% zit. Die uren gaan dan "
-                           "van de zagerij naar de ketel.")
+    inval = st.slider("Invaller omgeschoold voor de ketel (uur/maand)", 0, 120, step=10, key="inval",
+                      help="Nu mag geen invaller op de ketel: MW15 alleen op zagerij en meetbank, MW16 alleen op "
+                           "afwerking en meetbank (inval L2 = 0 uur het hele jaar). Maatregel: MW15 (en daarna MW16) "
+                           "omscholen tot ketel-operator. MW15 doet nu ongeveer 120 uur per maand inval op de "
+                           "zagerij, die in nov op 55% zit; die uren gaan dan naar de ketel.")
     meetbank_u = st.slider("Meetbank helpt op de ketel (uur/maand)", 0, 120, step=10, key="meetbank_u",
                            help="De meetbank zit het hele jaar op 15-31% (week 4). Een opgeleide meetbank-"
                                 "medewerker kan uren op de ketel draaien. Geen extra loonkosten.")
@@ -345,9 +346,11 @@ with st.sidebar.expander("2 · Ketelploeg (mensen)", expanded=False):
     stno_stop = st.checkbox("Geen ST-NO meer maken boven de verkoop", key="stno_stop",
                             help="Week 4: statafel noten liep op tot 87 stuks (4,7 maanden dekking); "
                                  "80 tafels te veel gemaakt in 12 maanden, die allemaal door de ketel gingen.")
-    afkeur_half = st.checkbox("Afkeur bij de ketel halveren", key="afkeur_half",
+    afkeur_half = st.checkbox("Afkeur bij de ketel halveren (met sensoren)", key="afkeur_half",
                               help="Week 4: 61% van alle afkeur ontstaat bij de ketel (scheuren en kleurverschil, "
-                                   "77 tafels in 12 maanden). Elke afgekeurde tafel is werk voor niets.")
+                                   "77 tafels in 12 maanden). Elke afgekeurde tafel is werk voor niets. Maatregel: "
+                                   "sensoren voor temperatuur, luchtvochtigheid, houtvocht en droogtijd per lading "
+                                   "(zie Fabriek en controle → Hele fabriek). Halveren is een doel, geen meting.")
     extra_fte = st.slider("Extra operator (fte)", 0.0, 1.0, step=0.2, key="extra_fte",
                           help="1 fte = 8 uur per werkdag extra voor de ketelploeg. Kosten: bruto € 2.755 × 12,96 × 1,3 "
                                "(MW06, hoorcollege week 5).")
@@ -416,7 +419,7 @@ vast_bij_nu = (1 / piek_k_nu["rho_ketel"] - 1) * 100 + groei * 100
 norm_bij = (0.85 / piek_k["rho_ketel"] - 1) * 100 + groei * 100       # groei waarbij de ketel 85% haalt
 piek_nu_ploeg = max(jaar_nu, key=lambda r: r["rho_ploeg"])
 actief = [t for t, aan in [
-    (f"invaller {inval} u", inval), (f"meetbank {meetbank_u} u", meetbank_u),
+    (f"omgeschoolde invaller {inval} u", inval), (f"meetbank {meetbank_u} u", meetbank_u),
     (f"droogkamer {droog_min} min naar afwerking", droog_min), (f"{vooruit} tafels vooruit", vooruit),
     ("ST-NO-overproductie gestopt", stno_stop), ("ketel-afkeur gehalveerd", afkeur_half),
     (f"{extra_fte:g} fte extra", extra_fte), (f"overwerk {overwerk_u} u", overwerk_u)] if aan]
@@ -579,7 +582,7 @@ if presentatie:
         c[1].markdown(kaart("2 · Ploeg ontlasten", f"Drukste maand van <b>{piek_nu_ploeg['rho_ploeg']:.0%}</b> naar "
                             f"<b>{piek['rho_ploeg']:.0%}</b>"
                             + (f" met: {', '.join(actief)}." if actief else ": zet maatregelen aan in de zijbalk.")
-                            + " Zonder extra mensen: werk naar stations met ruimte.", "groen"),
+                            + " Eerste actie: <b>invallers omscholen</b> zodat ze de ketel kunnen bedienen.", "groen"),
                       unsafe_allow_html=True)
         c[2].markdown(kaart("3 · Bij groei", (f"Vanaf <b>+{omslag['groei'] * 100:.0f}%</b> groei" if omslag else "Bij forse groei")
                             + f" is overwerk niet meer vol te houden: neem een extra operator aan "
@@ -679,6 +682,12 @@ with t_adv:
                       + (f" Extra kosten: <b>{eur(kosten_extra)}</b> per jaar." if kosten_extra else ""),
                       "paars"), unsafe_allow_html=True)
 
+    st.markdown(kaart("Eerste actie voor de ploeg: invallers omscholen voor de ketel",
+                      "Geen enkele invaller mag nu op de ketel: MW15 alleen op zagerij en meetbank, MW16 alleen op "
+                      "afwerking en meetbank. Daardoor stond er het hele jaar <b>0 uur inval</b> op de ketel, terwijl "
+                      "de ploeg in november 80 uur ziek was. School <b>MW15 om tot ketel-operator</b> en zet hem "
+                      f"<b>{inval} uur per maand</b> op de ketel (knop in de zijbalk); school daarna ook MW16 om, "
+                      "zodat er bij ziekte altijd een tweede is.", "paars"), unsafe_allow_html=True)
     st.markdown('<div class="sectie">Bezetting per maand: de ketel zakt door de startregel, de ploeg door de '
                 'maatregelen voor mensen</div>', unsafe_allow_html=True)
     toon(fg.fig_jaar(jaar_nu, jaar, titel="", figsize=(13, 3.8),
@@ -699,7 +708,8 @@ with t_ontl:
     intro("Welke vraag: hoe krijgen we de ketelploeg onder de 100% zonder meteen iemand aan te nemen?")
     pi = jaar_nu.index(piek_nu_ploeg)                      # drukste maand voor de ploeg
     stappen_def = [
-        ("Invaller", dict(inval_uren=inval), "MW15 opleiden voor de ketel; die uren gaan van de zagerij af",
+        ("Invaller omscholen", dict(inval_uren=inval), "MW15 omscholen tot ketel-operator, daarna MW16; "
+         "uren gaan van de zagerij af",
          "uurloon invaller (nu al betaald op de zagerij)"),
         ("Meetbank helpt", dict(meetbank_uren=meetbank_u), "meetbank-medewerker opleiden; meetbank zit op 15-31%",
          "geen: uren zijn er al"),
@@ -709,8 +719,8 @@ with t_ontl:
          "voorraad: tafels liggen 1-3 maanden"),
         ("ST-NO stoppen", dict(stno_stop=stno_stop), "niet meer maken dan er verkocht wordt (week 4)",
          "bespaart juist hout en voorraad"),
-        ("Afkeur ketel ½", dict(afkeur_halveren=afkeur_half), "temperatuur en vocht per lading meten (week 4)",
-         "onbekend: eerst meten"),
+        ("Afkeur ketel ½", dict(afkeur_halveren=afkeur_half), "sensoren: temperatuur, vocht, houtvocht en "
+         "droogtijd per lading meten en koppelen aan de afkeur", "sensoren + registratie; eerst meten"),
         ("Extra operator", dict(extra_fte=extra_fte), "aannemen", eur(km.kosten_fte(data.salaris_operator, extra_fte or 1))
          + (" per fte" if not extra_fte else "")),
         ("Overwerk", dict(overwerk_uren=overwerk_u), f"max {ow_cap} u/maand (aanname)", f"€ {kosten_ow_uur:.0f} per uur"),
@@ -795,12 +805,38 @@ with t_fabr:
         c[1].markdown(kaart("Afkeur → werk voor niets op de ketel",
                             f"{fk['afkeur_l2']} van de {fk['afkeur_n']} afgekeurde tafels vallen af bij de ketel. "
                             "Elke afgekeurde tafel is ketel- en ploegtijd voor niets, plus een nieuwe tafel. "
-                            "Meetvoorstel week 4: temperatuur en vocht per lading.", "oranje"), unsafe_allow_html=True)
+                            "Oplossing: meten tijdens de stappen (zie hieronder).", "oranje"), unsafe_allow_html=True)
         c[2].markdown(kaart("ST-NO te veel, BT-EI te weinig → slimmer plannen",
                             f"{fk['stno_over']:.0f} statafels noten gingen voor niets door de ketel, terwijl bijzettafels eiken "
                             f"{fk['bt_nul']} maanden op 0 stonden. Plan op ABC en werk bijzettafels vooruit in rustige "
                             "maanden: dat ontlast de ketel in de piek (zie 'Ploeg ontlasten').", "groen"),
                       unsafe_allow_html=True)
+
+        st.markdown('<div class="sectie">Meten om minder af te keuren: sensoren per stap</div>',
+                    unsafe_allow_html=True)
+        onder(f"Scheurvorming en kleurverschil bij de ketel ({fk['afkeur_l2']} tafels in 12 maanden) hangen waarschijnlijk "
+              "af van temperatuur, vocht en droogtijd. Die worden nu nergens gemeten. Met sensoren per stap zie je "
+              "welke lading misgaat en waarom, en kun je bijsturen vóórdat een tafel wordt afgekeurd.")
+        _meet = [
+            {"Stap": "Houtopslag / zagerij", "Wat meten": "houtvocht van de planken bij binnenkomst",
+             "Hoe": "houtvochtmeter (steekproef per levering)", "Waarom": "te nat hout scheurt later in ketel en droogkamer"},
+            {"Stap": "Lijm uitharden (12 u)", "Wat meten": "temperatuur, luchtvochtigheid, uithardtijd",
+             "Hoe": "klimaatsensor + timer per partij", "Waarom": "te kort of te koud uitgehard laat los bij het impregneren"},
+            {"Stap": "Ketel (4 u)", "Wat meten": "temperatuur, druk, concentratie impregneermiddel, cyclustijd, aantal tafels",
+             "Hoe": "sensoren in de ketel, automatisch gelogd per lading", "Waarom": "kleurverschil en scheuren ontstaan hier (61% van de afkeur)"},
+            {"Stap": "Droogkamer (48 u)", "Wat meten": "temperatuur, luchtvochtigheid, droogtijd, eindvocht hout",
+             "Hoe": "klimaatsensoren + houtvochtmeter bij het uitladen", "Waarom": "te snel of te warm drogen geeft scheuren"},
+            {"Stap": "Droogvak lak (6 u)", "Wat meten": "temperatuur, luchtvochtigheid, droogtijd",
+             "Hoe": "klimaatsensor + timer", "Waarom": "ongelijke laklaag en krassen"},
+            {"Stap": "Meetbank", "Wat meten": "afkeurreden per tafel, met partij- en ladingnummer",
+             "Hoe": "registratie in het MES", "Waarom": "koppelt de afkeur aan de meetwaarden van die lading"},
+        ]
+        _kol = ["Stap", "Wat meten", "Hoe", "Waarom"]
+        st.markdown("| " + " | ".join(_kol) + " |\n|" + "---|" * len(_kol) + "\n"
+                    + "\n".join("| " + " | ".join(r[k] for k in _kol) + " |" for r in _meet))
+        onder("Effect op de ploeg: met de knop 'Afkeur bij de ketel halveren (met sensoren)' in de zijbalk zie je wat de "
+              "helft minder afkeur scheelt. In uren is dat weinig, maar het bespaart hout, een nieuwe tafel per afkeur "
+              "en wachttijd voor de klant. Kosten van de sensoren zijn niet in de data bekend: offerte opvragen.")
 
 # ------------------------------------------------------------------ vergelijken
 with t_vgl:
