@@ -387,3 +387,28 @@ def fig_stations_jaar(stations, titel=""):
     fig.update_yaxes(range=[0, 130], title="bezetting (%)", ticksuffix="%")
     fig.update_layout(hovermode="x unified")
     return fig
+
+
+def fig_klant(nu, nieuw, titel=""):
+    """nu / nieuw: dict met gemiddelde dagen per deel (stil, voorraad, rest) voor orders die op een partij wachten"""
+    rijen = [("Met de maatregelen", nieuw), ("Nu", nu)]
+    delen = [("stil", "Stilstand: order wacht tot de partij start", SLECHT),
+             ("rest", "Partij onderweg + vrachtwagen naar de klant", GRIJS),
+             ("voorraad", "Vooruitgewerkt: direct uit voorraad", GOED)]
+    fig = go.Figure()
+    for k, naam, kleur in delen:
+        fig.add_bar(y=[r[0] for r in rijen], x=[r[1].get(k, 0) for r in rijen], orientation="h", name=naam,
+                    marker_color=kleur, marker_line=dict(color="white", width=2),
+                    text=[nl(r[1].get(k, 0), 1) if r[1].get(k, 0) >= 0.6 else "" for r in rijen],
+                    textposition="inside", insidetextanchor="middle", textfont=dict(color="white"),
+                    hovertemplate="%{y}: %{x:.1f} dagen<extra>" + naam + "</extra>")
+    for y, r in rijen:
+        tot = sum(r.values())
+        fig.add_annotation(x=tot, y=y, text=f"<b>{nl(tot, 1)} dagen</b>", showarrow=False, xanchor="left",
+                           xshift=6, font=dict(size=12, color=TEKST))
+    fig.add_vline(x=7, line=dict(color=TEKST2, dash="dash", width=1), annotation_text="belofte 7 dagen",
+                  annotation_position="bottom right", annotation_font_size=10)
+    _opmaak(fig, titel, hoogte=270, marge_r=90)
+    fig.update_layout(barmode="stack")
+    fig.update_xaxes(title="gemiddelde levertijd (kalenderdagen)", range=[0, max(sum(r[1].values()) for r in rijen) * 1.18])
+    return fig

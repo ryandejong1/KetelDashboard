@@ -21,6 +21,7 @@ import streamlit as st
 
 import ketel_model as km
 import figuren as fg
+from excel_export import maak_twin_excel
 
 st.set_page_config(page_title="Ketel-dashboard Tafelfabriek", layout="wide")
 
@@ -249,6 +250,7 @@ ADVIES = {
     "min_t": 3, "doel_t": 17, "max_w": 8, "nood_w": 24, "tijden": ["07:00", "11:00"], "overwerk": False, "ow_drempel": 16,
     "extra_fte": 0.0, "inval": 80, "meetbank_u": 0, "droog_min": 0, "vooruit": 0, "stno_stop": False,
     "afkeur_half": False, "overwerk_u": 0, "toeslag": 50, "ow_cap": 60, "vak": int(km.VAK_RIJ_KETEL),
+    "k_vooruit": True, "k_aandeel": 75, "k_direct": True, "k_plan": 0.5,
 }
 for _k, _v in ADVIES.items():
     st.session_state.setdefault(_k, _v)
@@ -424,6 +426,24 @@ actief = [t for t, aan in [
     ("ST-NO-overproductie gestopt", stno_stop), ("ketel-afkeur gehalveerd", afkeur_half),
     (f"{extra_fte:g} fte extra", extra_fte), (f"overwerk {overwerk_u} u", overwerk_u)] if aan]
 
+# klant: levertijd met vooruitwerken op A-artikelen en direct inplannen (knoppen op het tabblad Klant)
+A_STD = km.a_artikelen(data)
+st.session_state.setdefault("k_a", A_STD)
+
+
+def klant_uitkomst():
+    ss = st.session_state
+    _, extra_d_, _ = km.klant_effect(data, u_nu, u)
+    rij_, lt_vr_ = km.klant_doorloop(data, extra_d_, ss["k_a"], ss["k_aandeel"] / 100 if ss["k_vooruit"] else 0.0,
+                                     ss["k_direct"], ss["k_plan"])
+    w_ = [o for o in rij_ if not o["uit_voorraad"]]
+    g_ = lambda xs: sum(xs) / len(xs) if xs else 0.0
+    return dict(rij=rij_, lt_vr=lt_vr_, extra_d=extra_d_, wacht=w_,
+                lt_w_nu=g_([o["lt_nu"] for o in w_]), lt_w_n=g_([o["lt_nieuw"] for o in w_]),
+                stil_nu=g_([o["stil"] for o in w_]),
+                ok_nu=sum(o["op_tijd"] for o in rij_), ok_n=round(sum(o["op_tijd_nieuw"] for o in rij_)))
+
+
 # ------------------------------------------------------------------ extra berekeningen (versie 2)
 def ploeg_tekort(rijen):
     return sum(max(0.0, r["ploeg_werk"] - r["ploeg_beschikbaar"]) for r in rijen)
@@ -480,38 +500,29 @@ def evalueer(data, scen, min_per_tafel=km.MIN_PLOEG_PER_TAFEL, energie=km.ENERGI
             + tek * (ow_uur or kosten_ow_uur)}
 
 
+@st.cache_data(show_spinner="Excel-twin invullen…", max_entries=10)
+def _twin_excel(pad_, inst_t, _jaar, kpi_sc_t, kpi_nu_t, naam, regel_tekst):
+    return maak_twin_excel(pad_, dict(inst_t), _jaar, dict(kpi_sc_t), dict(kpi_nu_t), naam, regel_tekst)
+
+
 def excel_export():
-    buf = io.BytesIO()
-    with pd.ExcelWriter(buf, engine="openpyxl") as xw:
-        pd.DataFrame([{"Knop": a, "Waarde": b} for a, b in [
-            ("Scenario", sc.naam), ("Minimum tafels", sc.min_tafels), ("Doelvulling", sc.doel_tafels),
-            ("Max wachten (werk-u)", sc.max_wacht), ("Groei", groei), ("Extra operator (fte)", extra_fte),
-            ("Invaller (u/maand)", inval), ("Meetbank op de ketel (u/maand)", meetbank_u),
-            ("Droogkamer naar afwerking (min/tafel)", droog_min), ("Tafels vooruit per piekmaand", vooruit),
-            ("ST-NO overproductie gestopt", stno_stop), ("Afkeur ketel gehalveerd", afkeur_half),
-            ("Overwerk (u/maand)", overwerk_u), ("Overwerktoeslag", toeslag)]]
-        ).to_excel(xw, sheet_name="Instellingen", index=False)
-        pd.DataFrame([{"Maat": m, "Zoals nu": k_nu_vol[m], "Scenario": k_vol[m]} for m in k_vol]
-                     ).to_excel(xw, sheet_name="Kengetallen sep-okt", index=False)
-        pd.DataFrame([{"Start": l["start"], "Houtsoort": km.HOUTSOORT[l["hout"]], "Tafels": l["tafels"],
-                       "Partijen": l["partijen"], "Overwerk": l["overwerk"]} for l in u.ladingen]
-                     ).to_excel(xw, sheet_name="Ladingen", index=False)
-        pd.DataFrame([{"Partij": p["nr"], "Houtsoort": km.HOUTSOORT[p["hout"]], "Tafels": p["tafels"],
-                       "Klaar voor ketel": p["aankomst"], "In de ketel": p["start"],
-                       "Wachten (werk-u)": round(p["wachten"], 2)} for p in u.partijen]
-                     ).to_excel(xw, sheet_name="Partijen", index=False)
-        pd.DataFrame([{"Maand": r["label"], "Tafels": r["tafels"], "Ladingen": r["ladingen"],
-                       "Energie (€)": r["energie_eur"], "ρ ketel": r["rho_ketel"],
-                       "Ploeg werk (u)": r["ploeg_werk"], "Ploeg beschikbaar (u)": r["ploeg_beschikbaar"],
-                       "ρ ploeg": r["rho_ploeg"]} for r in jaar]).to_excel(xw, sheet_name="Jaar per maand", index=False)
-    return buf.getvalue()
+    """de originele Excel-twin (zelfde bladen en opmaak) met de knoppen van het dashboard ingevuld"""
+    inst = dict(groei=groei, maand=gekozen, vulgraad=k_vol["vulgraad"], inval=inval, meetbank_u=meetbank_u,
+                overwerk_u=overwerk_u, extra_fte=extra_fte, droog_min=droog_min, stno_stop=stno_stop,
+                afkeur_half=afkeur_half, vooruit=vooruit)
+    regel_tekst = (f"minimaal {sc.min_tafels} tafels van één houtsoort, start bij {sc.doel_tafels} tafels "
+                   f"of na {sc.max_wacht:g} werk-uur wachten; vangnet na {sc.nood_wacht:g} werk-uur")
+    sleutels = ("ladingen", "vulgraad", "wachten_gem", "wachten_max", "m2_max", "energie_eur")
+    return _twin_excel(pad, tuple(inst.items()), jaar, tuple((x, k_vol[x]) for x in sleutels),
+                       tuple((x, k_nu_vol[x]) for x in sleutels), sc.naam, regel_tekst)
 
 
 st.sidebar.divider()
-st.sidebar.download_button("⬇ Resultaten als Excel", excel_export(),
-                           file_name=f"Ketel_scenario_{sc.naam.split(' ')[0]}.xlsx",
+st.sidebar.download_button("⬇ Excel-twin met deze cijfers", excel_export(),
+                           file_name=f"Groep11_Twin_Tafelfabriek_scenario_{sc.naam.split(' ')[0]}.xlsx",
                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                           help="Instellingen, kengetallen, alle ladingen, wachttijd per partij en het jaar per maand.",
+                           help="Onze Excel-twin, precies zoals het origineel, met de knoppen van het dashboard ingevuld "
+                                "(groei, maand, vulgraad, invaller, maatregelen). Open in Excel: alles rekent opnieuw.",
                            width="stretch")
 
 kg = kosten_per_groei(data, k_vol["vulgraad"], kosten_ow_uur, ow_cap, (k_vol["vulgraad"], kosten_ow_uur, ow_cap),
@@ -688,6 +699,16 @@ with t_adv:
                       "de ploeg in november 80 uur ziek was. School <b>MW15 om tot ketel-operator</b> en zet hem "
                       f"<b>{inval} uur per maand</b> op de ketel (knop in de zijbalk); school daarna ook MW16 om, "
                       "zodat er bij ziekte altijd een tweede is.", "paars"), unsafe_allow_html=True)
+    ku = klant_uitkomst()
+    kl_aan = [t for t, aan in [("vooruitwerken op A-artikelen", st.session_state["k_vooruit"]),
+                               ("een tekort direct inplannen", st.session_state["k_direct"])] if aan]
+    st.markdown(kaart("Voor de klant: de echte winst zit vóór de partij",
+                      f"Een order die op een partij wacht, is nu gemiddeld <b>{nl(ku['lt_w_nu'], 1)} dagen</b> onderweg, "
+                      f"waarvan <b>{nl(ku['stil_nu'], 1)} dagen</b> stilstand voordat de partij start. "
+                      + (f"Met {' en '.join(kl_aan)}: <b>{nl(ku['lt_w_n'], 1)} dagen</b>, en "
+                         f"<b>{ku['ok_n']} van de {len(ku['rij'])}</b> orders op tijd (nu {ku['ok_nu']}). "
+                         if kl_aan else "Zet op het tabblad Klant de maatregelen aan. ")
+                      + "Zie Fabriek en controle → Klant.", "groen"), unsafe_allow_html=True)
     st.markdown('<div class="sectie">Bezetting per maand: de ketel zakt door de startregel, de ploeg door de '
                 'maatregelen voor mensen</div>', unsafe_allow_html=True)
     toon(fg.fig_jaar(jaar_nu, jaar, titel="", figsize=(13, 3.8),
@@ -975,35 +996,93 @@ with t_jaar:
 
 # ------------------------------------------------------------------ klant
 with t_klant:
-    intro("Welke vraag: merkt de klant iets van de nieuwe startregel?")
-    extra_u, extra_d, orders = km.klant_effect(data, u_nu, u)
-    wacht = [o for o in orders if not o["uit_voorraad"]]
-    nu_ok = sum(o["op_tijd"] for o in orders)
-    nieuw_ok = sum(o["op_tijd_nieuw"] for o in orders)
-    krap = [o for o in wacht if o["op_tijd"] and o["marge_dagen"] < max(extra_d, 0) + 0.5]
-    st.subheader(f"Voor de klant: {nieuw_ok} van de {len(orders)} orders op tijd (nu {nu_ok})")
+    intro("Welke vraag: hoe krijgt de klant zijn tafels sneller? De echte winst zit niet in de ketel, "
+          "maar in de tijd dat een order stilligt voordat de partij start.")
+    with st.container(border=True):
+        st.markdown("**Maatregelen voor de klant** (staan aan in ons advies)")
+        c1, c2 = st.columns(2)
+        k_vooruit = c1.toggle("Vooruitwerken op A-artikelen", key="k_vooruit",
+                              help="In rustige maanden A-artikelen op voorraad maken, zodat een order uit voorraad gaat "
+                                   "in plaats van op een partij te wachten.")
+        k_aandeel = c1.slider("Deel van de wachtende A-orders dat dan uit voorraad kan (%)", 0, 100, step=5,
+                              key="k_aandeel", disabled=not k_vooruit,
+                              help="Aanname. Vooruitwerken vangt niet elke piek op. 75% = driekwart van de A-orders "
+                                   "die nu wachten, gaat straks uit voorraad.")
+        k_direct = c2.toggle("Een tekort direct inplannen", key="k_direct",
+                             help="Kan een order niet uit voorraad? Dan zet de planner de partij voor dat artikel "
+                                  "meteen vooraan en wacht hij niet op de volgende planronde.")
+        k_plan = c2.select_slider("Tijd van order tot start partij als je direct inplant (dagen)",
+                                  [0.0, 0.5, 1.0, 1.5, 2.0], key="k_plan", disabled=not k_direct,
+                                  format_func=lambda v: nl(v, 1))
+        with st.expander("Welke artikelen zijn A? (ABC op omzet, laatste 12 maanden, samen 80%)"):
+            a_codes = st.multiselect("A-artikelen", sorted({o["code"] for o in data.orders} | set(A_STD)),
+                                     key="k_a", help="Standaard uit de verkoopdata van week 4. Pas aan als jullie "
+                                                     "ABC-analyse andere artikelen als A heeft.")
+    ku = klant_uitkomst()
+    rij, lt_vr, extra_d, wacht = ku["rij"], ku["lt_vr"], ku["extra_d"], ku["wacht"]
+    gem = lambda xs: sum(xs) / len(xs) if xs else 0.0
+    nu_ok = sum(o["op_tijd"] for o in rij)
+    nieuw_ok = round(sum(o["op_tijd_nieuw"] for o in rij))
+    lt_w_nu, lt_w_n = gem([o["lt_nu"] for o in wacht]), gem([o["lt_nieuw"] for o in wacht])
+    lt_a_nu, lt_a_n = gem([o["lt_nu"] for o in rij]), gem([o["lt_nieuw"] for o in rij])
+    stil_nu = gem([o["stil"] for o in wacht])
+    n_a = sum(o["a"] for o in wacht)
+    sneller = sum(1 for o in wacht if o["lt_nieuw"] < o["lt_nu"] - 0.5)
+    st.subheader(f"Een order die op een partij wacht: {nl(lt_w_nu, 1)} → {nl(lt_w_n, 1)} dagen")
     st.markdown('<div class="kpis">' + "".join([
-        kpi("Orders op tijd", f"{nieuw_ok} / {len(orders)}", f"{nu_ok}", nieuw_ok - nu_ok, lager_is_beter=False),
-        kpi("Extra wachten voor de ketel", f"{extra_u:+.1f} u".replace(".", ","), "werk-uur per partij", None, voor=""),
-        kpi("Doorlooptijd partij", f"{6.5 + extra_u / 8:.1f} d".replace(".", ","), "6,5 d",
-            round(extra_u / 8, 1), eenheid=" d"),
-        kpi("Orders die op een partij wachten", f"{len(wacht)}", f"van de {len(orders)}", None, voor=""),
-        kpi("Krappe orders", f"{len(krap)}", "marge < 0,5 dag extra", None, voor=""),
+        kpi("Levertijd wachtende order", f"{nl(lt_w_n, 1)} d", f"{nl(lt_w_nu, 1)} d", round(lt_w_n - lt_w_nu, 1),
+            eenheid=" d"),
+        kpi("Waarvan stilstand vóór de partij", f"{nl(gem([o['stil_nieuw'] for o in wacht]), 1)} d",
+            f"{nl(stil_nu, 1)} d", round(gem([o['stil_nieuw'] for o in wacht]) - stil_nu, 1), eenheid=" d"),
+        kpi("Levertijd alle orders", f"{nl(lt_a_n, 1)} d", f"{nl(lt_a_nu, 1)} d", round(lt_a_n - lt_a_nu, 1),
+            eenheid=" d"),
+        kpi("Orders op tijd", f"{nieuw_ok} / {len(rij)}", f"{nu_ok}", nieuw_ok - nu_ok, lager_is_beter=False),
+        kpi("Orders sneller geleverd", f"{sneller}", f"van de {len(wacht)} die wachten", None, voor=""),
     ]) + "</div>", unsafe_allow_html=True)
-    st.markdown(kaart("Hoe lezen?",
-                      f"Orders die direct uit voorraad gaan ({len(orders) - len(wacht)}), merken niets van de ketel. "
-                      f"Orders die op een partij wachten ({len(wacht)}), schuiven op met het extra wachten voor de ketel: "
-                      f"<b>{extra_d:+.2f} kalenderdag</b>. Dat is klein tegenover de leverbelofte van 7 dagen. "
-                      "Dit is een schatting: de vrachtwagen rijdt volgens een vast schema, dus soms valt een order "
-                      "net wel of net niet in een eerdere rit."), unsafe_allow_html=True)
-    with st.expander("Orders die op een partij wachten"):
+
+    def _opbouw(nieuw):
+        if not nieuw:
+            return {"stil": stil_nu, "rest": lt_w_nu - stil_nu}
+        vr = gem([(k_aandeel / 100 if (k_vooruit and o["a"]) else 0.0) * lt_vr for o in wacht])
+        st_ = gem([o["stil_nieuw"] for o in wacht])
+        return {"stil": st_, "voorraad": vr, "rest": lt_w_n - st_ - vr}
+    toon(fg.fig_klant(_opbouw(False), _opbouw(True),
+                      f"Waar zit de tijd van een order die op een partij wacht? ({len(wacht)} orders, sep-okt 2026)"))
+    onder("Een partij zelf is ongeveer een week onderweg. Wat daarvóór zit (oranje), is tijd dat de order stilligt "
+          f"tot de partij start. Een order uit voorraad duurt gemiddeld **{nl(lt_vr, 1)} dagen** (data sep-okt). "
+          "De ketelregel telt mee: "
+          f"{nl(extra_d, 2)} kalenderdag extra wachten voor de ketel per wachtende order.")
+
+    c1, c2 = st.columns(2)
+    c1.markdown(kaart("1 · Vooruitwerken op A-artikelen",
+                      f"{n_a} van de {len(wacht)} wachtende orders zijn A-artikelen ({', '.join(a_codes) or 'geen'}). "
+                      f"Gaat {k_aandeel if k_vooruit else 0}% daarvan straks uit voorraad, dan krijgt die klant zijn "
+                      f"tafel in ongeveer <b>{nl(lt_vr, 1)} dagen</b> in plaats van {nl(gem([o['lt_nu'] for o in wacht if o['a']]), 1)} dagen. "
+                      "Dit haalt de meeste orders binnen de belofte van 7 dagen."), unsafe_allow_html=True)
+    c2.markdown(kaart("2 · Een tekort direct inplannen (nieuw)",
+                      f"Nu ligt een wachtende order gemiddeld <b>{nl(stil_nu, 1)} dagen</b> stil voordat zijn partij "
+                      f"start (soms meer dan twee weken). Plant de planner de partij meteen vooraan, dan wordt dat "
+                      f"hoogstens {nl(k_plan, 1)} dag. De levertijd daalt flink, maar een partij is zelf al een "
+                      "week onderweg: alleen inplannen haalt de 7 dagen meestal nog niet. Samen met vooruitwerken wel."),
+                unsafe_allow_html=True)
+    st.markdown(kaart("Wat je erbij zegt",
+                      "Dit is een schatting op de 97 klantorders van sep-okt 2026. Het deel A-orders dat uit voorraad "
+                      "kan, is een aanname (schuif hierboven). Bij direct inplannen rekenen we niet mee dat een partij "
+                      "die naar voren gaat, een andere partij naar achteren duwt: met de ketelploeg in de drukste maand "
+                      f"op {piek['rho_ploeg']:.0%} "
+                      "kan dat alleen als de planner de rest strak verdeelt. De vrachtwagen rijdt een vast schema: de "
+                      "tijd van klaar tot geleverd laten we zoals in de data."), unsafe_allow_html=True)
+    with st.expander(f"Alle {len(wacht)} orders die op een partij wachten"):
         tabel(pd.DataFrame([{
-            "Order": o["nr"], "Product": o["code"], "Aantal": o["aantal"],
-            "Besteld": o["besteld"].strftime("%d-%m"), "Beloofd": o["beloofd"].strftime("%d-%m"),
-            "Geleverd": o["geleverd"].strftime("%d-%m"), "Op tijd nu": "ja" if o["op_tijd"] else "nee",
-            "Marge (dagen)": round(o["marge_dagen"], 1),
-            "Op tijd met scenario": "ja" if o["op_tijd_nieuw"] else "nee"} for o in
-            sorted(wacht, key=lambda o: o["marge_dagen"])]))
+            "Order": o["nr"], "Product": o["code"], "A?": "ja" if o["a"] else "", "Aantal": o["aantal"],
+            "Besteld": o["besteld"].strftime("%d-%m"), "Partij": o["partij"] or "–",
+            "Stilstand (d)": round(o["stil"], 1), "Partij + naar klant (d)": round(o["lt_nu"] - o["stil"], 1),
+            "Levertijd nu (d)": round(o["lt_nu"], 1), "Levertijd nieuw (d)": round(o["lt_nieuw"], 1),
+            "Op tijd nu": "ja" if o["op_tijd"] else "nee",
+            "Kans op tijd nieuw": f"{o['op_tijd_nieuw']:.0%}"} for o in
+            sorted(wacht, key=lambda o: -o["stil"])]))
+        onder("Stilstand = van order binnen tot de start van de partij die deze order levert (eerste partij van "
+              "hetzelfde artikel die klaar is als de order uit voorraad gaat). 0 = de partij liep al.")
 
 # ------------------------------------------------------------------ optimaliseren
 with t_opt:
@@ -1154,7 +1233,7 @@ beschikbare uren (blad Beschikbaar) plus de knoppen voor mensen.
 - **Hele fabriek**: de getallen uit week 4 (teak, afkeur, ST-NO, BT-EI) en wat ze met de ketel te maken hebben. **Scenario's** en **A tegenover B**: startregels vergelijken.
 - **Ketel per dag**: elke lading, en dag voor dag afspelen hoe Rij ketel volloopt.
 - **Jaarkaart en kosten**: bezetting per maand en het beslismoment overwerk of extra operator.
-- **Klant**: wat de regel doet met de doorlooptijd en de orders die op tijd zijn.
+- **Klant**: waar de levertijd van een order zit (stilstand vóór de partij) en wat vooruitwerken op A-artikelen en direct inplannen opleveren.
 - **Groei**: groei met een bandbreedte (10 simulaties per stap). **Gevoeligheid**: welke aanname het meest uitmaakt.
 - **Optimaliseren**: de beste startregel binnen een grens voor het wachten. **Klopt het?**: simulatie tegenover de data.
 - **Presentatiemodus** (zijbalk): het advies in 5 dia's. **Excel-knop** (zijbalk): alle resultaten downloaden.
@@ -1176,7 +1255,7 @@ beschikbare uren (blad Beschikbaar) plus de knoppen voor mensen.
 - Ploeg: 55 minuten per tafel (bewerkingstijden.csv, L2). In de productiedata van L2 is het vaste deel
   per dag 0,3 uur: de ploeg werkt per tafel, niet per lading.
 - Overwerktoeslag en het maximum aan overwerk per maand zijn aannames (knoppen). Werkgeverslasten 30%.
-- Klant: orders die op een partij wachten, schuiven op met het extra wachten voor de ketel (schatting).
+- Klant: stilstand = order binnen tot start van de partij die hem levert (eventlog). Vooruitwerken: een deel van de wachtende A-orders gaat uit voorraad (aanname). Direct inplannen: stilstand hoogstens de plantijd; capaciteit niet meegenomen.
 - Op de eerste dagen van september staan partijen die al voor 1 september klaarlagen; die komen binnen
   op hun echte starttijd.
 - Partijen die eind oktober nog wachten, tellen niet mee in het wachten (rand van de periode).

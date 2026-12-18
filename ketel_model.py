@@ -61,6 +61,7 @@ class Data:
     orders: list = field(default_factory=list)        # klantorders sep-okt (D_Klantorders)
     klopt_het: list = field(default_factory=list)     # blad KloptHet deel A (twin vs eventlog per station)
     wk4: dict = field(default_factory=dict)           # data van het directiedashboard (opdracht 4)
+    partij_tijden: list = field(default_factory=list)  # alle partijen: code, start eerste stap, einde laatste stap
 
 
 def _rows(wb, naam):
@@ -87,6 +88,11 @@ def lees_data(pad: str) -> Data:
         if r[I["Soort"]] != "Partij" or r[I["Geldig?"]] != 1:
             continue
         per.setdefault(r[I["Ordernr"]], {})[r[I["Stap (schoon)"]]] = r
+    partij_tijden = sorted(
+        ({"nr": nr, "code": next(iter(st_.values()))[I["StockCode"]],
+          "start": min(x[I["Start"]] for x in st_.values()), "einde": max(x[I["Einde"]] for x in st_.values()),
+          "compleet": "Afkortzaag" in st_ and "Meetbank" in st_}
+         for nr, st_ in per.items()), key=lambda p: p["einde"])
     partijen = []
     echte_start = {}
     for nr, stappen in per.items():
@@ -138,6 +144,7 @@ def lees_data(pad: str) -> Data:
     I = {c: i for i, c in enumerate(h)}
     orders = [{"nr": r[I["Ordernr"]], "code": r[I["StockCode"]], "aantal": r[I["Aantal"]],
                "besteld": r[I["Besteld"]], "beloofd": r[I["Beloofd"]], "geleverd": r[I["Geleverd"]],
+               "klaar": r[I["Uit_voorraad"]],
                "uit_voorraad": r[I["Direct uit voorraad?"]] == 1, "op_tijd": r[I["Op tijd?"]] == 1}
               for r in rows if r[0]]
 
@@ -157,7 +164,7 @@ def lees_data(pad: str) -> Data:
         with open(wk4_pad, encoding="utf-8") as f:
             wk4 = json.load(f)
     return Data(partijen, feest, echt, [maanden[k] for k in sorted(maanden)], sal,
-                echte_start, vloer, orders, klopt, wk4)
+                echte_start, vloer, orders, klopt, wk4, partij_tijden)
 
 
 # ---------------------------------------------------------------- werkuren
@@ -447,6 +454,7 @@ def jaar_twin(data: Data, vulgraad: float, groei: float = 0.0,
             "maand": m["maand"],
             "label": f"{MAANDNAAM[m['maand'].month]} {str(m['maand'].year)[2:]}",
             "tafels": tafels,
+            "tafels_delta": tafels - m["tafels"] * (1 + groei),
             "vooruit": vs,
             "piek": p,
             "naar_afwerking_u": tafels * droogkamer_min / 60,
@@ -547,6 +555,67 @@ def klant_effect(data: Data, uit_nu: "Uitkomst", uit_sc: "Uitkomst"):
                     "op_tijd_nieuw": nieuw < o["beloofd"] + timedelta(days=1),
                     "marge_dagen": marge})
     return extra_u, extra_dagen, res
+
+
+def a_artikelen(data: Data, grens: float = 0.80):
+    """ABC op omzet van de laatste 12 maanden (week 4): A = artikelen samen tot 80% van de omzet"""
+    w = data.wk4 or {}
+    oz = w.get("verkoop_omzet", {})
+    if not oz:
+        return ["BT-EI", "BT-NO", "ET-EI", "ET-NO", "ST-TE"]
+    tot = {}
+    for m in sorted(oz)[-12:]:
+        for c, v in oz[m].items():
+            tot[c] = tot.get(c, 0.0) + v
+    som, cum, a = sum(tot.values()), 0.0, []
+    for c, v in sorted(tot.items(), key=lambda x: -x[1]):
+        cum += v
+        if cum / som <= grens + 1e-9:
+            a.append(c)
+    return a
+
+
+def _dagen(td):
+    return td.total_seconds() / 86400
+
+
+def klant_doorloop(data: Data, extra_ketel_dagen: float = 0.0, a_codes=(), aandeel_a: float = 0.0,
+                   direct: bool = False, plantijd: float = 0.5):
+    """Levertijd per klantorder (besteld -> geleverd, kalenderdagen), nu en met maatregelen.
+    Een order die niet uit voorraad kan, wacht op de partij van dat artikel die als eerste klaar is.
+    Die levertijd = stilstand (order binnen -> partij start) + partij onderweg + naar de klant.
+    - extra_ketel_dagen: extra wachten voor de ketel door de startregel (alle wachtende orders)
+    - vooruitwerken: aandeel_a van de wachtende A-orders gaat uit voorraad (levertijd = gemiddelde voorraad-order)
+    - direct inplannen: de stilstand wordt hoogstens 'plantijd' dagen (de partij gaat meteen vooraan)
+    Capaciteit is niet meegenomen: een partij die naar voren gaat, duwt een andere partij naar achteren."""
+    voorraad_lt = [_dagen(o["geleverd"] - o["besteld"]) for o in data.orders if o["uit_voorraad"]]
+    lt_vr = sum(voorraad_lt) / len(voorraad_lt) if voorraad_lt else 3.0
+    res = []
+    for o in data.orders:
+        lt = _dagen(o["geleverd"] - o["besteld"])
+        r = {**o, "a": o["code"] in a_codes, "lt_nu": lt, "stil": 0.0, "onderweg": 0.0, "naar_klant": lt,
+             "partij": None}
+        if o["uit_voorraad"]:
+            r.update(lt_nieuw=lt, op_tijd_nieuw=float(o["op_tijd"]), stil_nieuw=0.0)
+            res.append(r)
+            continue
+        kand = [p for p in data.partij_tijden if p["code"] == o["code"]
+                and p["einde"] <= o["klaar"] + timedelta(hours=1)]
+        p = kand[-1] if kand else None
+        if p:
+            stil = max(0.0, _dagen(p["start"] - o["besteld"]))
+            onder = _dagen(p["einde"] - max(p["start"], o["besteld"]))
+            r.update(partij=p["nr"], stil=stil, onderweg=onder, naar_klant=max(0.0, lt - stil - onder))
+        stil_n = min(r["stil"], plantijd) if direct else r["stil"]
+        lt_rest = lt - (r["stil"] - stil_n) + extra_ketel_dagen
+        p_a = aandeel_a if r["a"] else 0.0
+        lt_n = p_a * lt_vr + (1 - p_a) * lt_rest
+        grens = _dagen(o["beloofd"] + timedelta(days=1) - o["besteld"])
+        ok_n = p_a * 1.0 + (1 - p_a) * (1.0 if lt_rest < grens else 0.0)
+        r.update(lt_nieuw=lt_n, op_tijd_nieuw=ok_n, stil_nieuw=(1 - p_a) * stil_n, lt_rest=lt_rest,
+                 lt_voorraad=lt_vr)
+        res.append(r)
+    return res, lt_vr
 
 
 # ---------------------------------------------------------------- hele fabriek (week 4)
