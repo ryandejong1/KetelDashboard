@@ -678,6 +678,43 @@ def doorloop_partij(data: Data, maand, groei: float = 0.0, rho_ketel=None, last_
     return {"stations": uit, "werkuren": totaal, "dagen": totaal / 8 + proces / 24, "proces_dagen": proces / 24}
 
 
+def teak_mix(data: Data, aandeel_l04: float):
+    """Teak bij L04 (British Hardwoods, gerecycled, GBP) en L05 (De Waal, EUR).
+    Prijs = laatste maand (inkoop week 4), behoefte = jaarbehoefte uit de aanvraag (PL-TE).
+    aandeel_l04: 0..1 van de planken bij L04. Geeft ook het huidige aandeel (laatste 12 maanden)."""
+    w = data.wk4 or {}
+    ink = [r for r in w.get("inkoop", []) if r["g"] == "PL-TE"]
+    if not ink:
+        return None
+    maanden = sorted({r["m"] for r in ink})
+    laatste = maanden[-1]
+
+    def prijs(lev, m=laatste):
+        rr = [r for r in ink if r["lev"] == lev and r["m"] == m]
+        a = sum(r["aantal"] for r in rr)
+        return sum(r["bedrag"] for r in rr) / a if a else None
+    p4 = prijs("L04") or next((prijs("L04", m) for m in reversed(maanden) if prijs("L04", m)), None)
+    p5 = prijs("L05")
+    jaar = maanden[-12:]
+    n4 = sum(r["aantal"] for r in ink if r["lev"] == "L04" and r["m"] in jaar)
+    n5 = sum(r["aantal"] for r in ink if r["lev"] == "L05" and r["m"] in jaar)
+    nu = n4 / (n4 + n5) if n4 + n5 else 0.0
+    behoefte = next((a["Jaarbehoefte_planken"] for a in w.get("aanvraag", []) if a["GrondstofID"] == "PL-TE"),
+                    n4 + n5)
+    lev = {l["id"]: l for l in w.get("leveranciers", []) if l["g"] == "PL-TE"}
+    l4, l5 = lev.get("L04", {}), lev.get("L05", {})
+
+    def mix(a):
+        return {"kosten": behoefte * (a * p4 + (1 - a) * p5), "prijs": a * p4 + (1 - a) * p5,
+                "risico": a * l4.get("risico", 0) + (1 - a) * l5.get("risico", 0),
+                "levertijd": a * l4.get("levertijd", 0) + (1 - a) * l5.get("levertijd", 0),
+                "l04_planken": a * behoefte, "l04_per_maand": a * behoefte / 12}
+    l04_max = max((sum(r["aantal"] for r in ink if r["lev"] == "L04" and r["m"] == m) for m in jaar), default=0)
+    return {"laatste": laatste, "p4": p4, "p5": p5, "p5_jaar_eerder": prijs("L05", maanden[-13]) if len(maanden) >= 13 else None,
+            "behoefte": behoefte, "aandeel_nu": nu, "nu": mix(nu), "nieuw": mix(aandeel_l04),
+            "l04": l4, "l05": l5, "l04_max_maand": l04_max}
+
+
 # ---------------------------------------------------------------- hele fabriek (week 4)
 def fabriek_kpis(data: Data):
     w = data.wk4

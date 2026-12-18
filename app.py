@@ -255,7 +255,7 @@ ADVIES = {
     "extra_fte": 0.0, "inval": 80, "meetbank_u": 0, "droog_min": 0, "vooruit": 0, "stno_stop": False,
     "afkeur_half": False, "overwerk_u": 0, "toeslag": 50, "ow_cap": 60, "vak": int(km.VAK_RIJ_KETEL),
     "k_vooruit": True, "k_aandeel": 75, "k_direct": True, "k_plan": 0.5,
-    "d_maand": None, "d_gelijk": True, "d_spreiding": 1.0, "d_piek": True, "d_piek_doel": 12, "d_piek_mw": 4,
+    "teak_l04": 17, "d_maand": None, "d_gelijk": True, "d_spreiding": 1.0, "d_piek": True, "d_piek_doel": 12, "d_piek_mw": 4,
 }
 for _k, _v in ADVIES.items():
     st.session_state.setdefault(_k, _v)
@@ -372,6 +372,10 @@ with st.sidebar.expander("3 · Kosten en ruimte", expanded=False):
                             "Meer overwerk is niet vol te houden: dan is een extra operator nodig.")
     vak = st.number_input("Vak Rij ketel (m²)", 20, 200, step=10, key="vak",
                           help="Grootte van het wachtvak voor de ketel op onze plattegrond (opzet 3): 80 m².")
+with st.sidebar.expander("4 · Inkoop teak", expanded=False):
+    teak_l04 = st.slider("Deel teak bij L04 (British Hardwoods, gerecycled) (%)", 0, 100, step=1, key="teak_l04",
+                         help="De rest komt van L05 (De Waal Houtimport). Nu: ongeveer 17% bij L04. Raakt alleen de "
+                              "inkoopkosten, niet de ketel of de ploeg. Uitkomst op Fabriek en controle → Hele fabriek.") / 100
 
 if eigen:
     sc = km.Scenario("Eigen instelling", min_tafels=min_t, doel_tafels=max(doel_t, min_t),
@@ -838,6 +842,49 @@ with t_fabr:
                             f"{fk['bt_nul']} maanden op 0 stonden. Plan op ABC en werk bijzettafels vooruit in rustige "
                             "maanden: dat ontlast de ketel in de piek (zie 'Ploeg ontlasten').", "groen"),
                       unsafe_allow_html=True)
+
+        _tk0 = km.teak_mix(data, teak_l04)
+        tk = km.teak_mix(data, _tk0["aandeel_nu"] if _tk0 and abs(teak_l04 - _tk0["aandeel_nu"]) < 0.006 else teak_l04)
+        if tk:
+            st.markdown('<div class="sectie">Inkoop teak: L04 of L05?</div>', unsafe_allow_html=True)
+            besp = tk["nu"]["kosten"] - tk["nieuw"]["kosten"]
+            st.markdown('<div class="kpis">' + "".join([
+                kpi("Teak per jaar", eur(tk["nieuw"]["kosten"]), eur(tk["nu"]["kosten"]),
+                    round(tk["nieuw"]["kosten"] - tk["nu"]["kosten"])),
+                kpi("Gemiddelde prijs per plank", f"€ {nl(tk['nieuw']['prijs'], 2)}", f"€ {nl(tk['nu']['prijs'], 2)}",
+                    round(tk["nieuw"]["prijs"] - tk["nu"]["prijs"], 2)),
+                kpi("Deel bij L04", f"{teak_l04:.0%}", f"{tk['aandeel_nu']:.0%}",
+                    round((teak_l04 - tk["aandeel_nu"]) * 100), lager_is_beter=False, eenheid=" pt"),
+                kpi("Risicoscore (1 = laag)", nl(tk["nieuw"]["risico"], 1), nl(tk["nu"]["risico"], 1),
+                    round(tk["nieuw"]["risico"] - tk["nu"]["risico"], 1)),
+                kpi("Levertijd (dagen)", nl(tk["nieuw"]["levertijd"], 1), nl(tk["nu"]["levertijd"], 1),
+                    round(tk["nieuw"]["levertijd"] - tk["nu"]["levertijd"], 1)),
+            ]) + "</div>", unsafe_allow_html=True)
+            tabel(pd.DataFrame([
+                {"Leverancier": f"L04 · {tk['l04'].get('naam', '')}", "Prijs per plank (€)": round(tk["p4"], 2),
+                 "Valuta": tk["l04"].get("valuta", ""), "Risicoscore": tk["l04"].get("risico", ""),
+                 "Levertijd (dagen)": tk["l04"].get("levertijd", ""), "Contract tot": tk["l04"].get("contract_tot", ""),
+                 "Planken per maand (nu hoogstens)": str(tk["l04_max_maand"])},
+                {"Leverancier": f"L05 · {tk['l05'].get('naam', '')}", "Prijs per plank (€)": round(tk["p5"], 2),
+                 "Valuta": tk["l05"].get("valuta", ""), "Risicoscore": tk["l05"].get("risico", ""),
+                 "Levertijd (dagen)": tk["l05"].get("levertijd", ""), "Contract tot": tk["l05"].get("contract_tot", ""),
+                 "Planken per maand (nu hoogstens)": "–"}]))
+            te_veel = tk["nieuw"]["l04_per_maand"] > tk["l04_max_maand"] * 1.5
+            st.markdown(kaart(
+                "Wat de keuze betekent",
+                f"Met {teak_l04:.0%} bij L04 kost teak <b>{eur(tk['nieuw']['kosten'])}</b> per jaar "
+                f"({'besparing' if besp >= 0 else 'extra'} <b>{eur(abs(besp))}</b> tegenover nu), voor "
+                f"{nl(tk['behoefte'])} planken per jaar. "
+                + f"L04 is per plank € {nl(tk['p5'] - tk['p4'], 2)} goedkoper, maar heeft risicoscore "
+                f"{tk['l04'].get('risico', '?')} tegenover {tk['l05'].get('risico', '?')} en wordt in ponden betaald "
+                "(koersrisico). "
+                + (f"<b>Let op:</b> dat is {nl(tk['nieuw']['l04_per_maand'])} planken per maand bij L04, terwijl hij "
+                   f"nu hoogstens {tk['l04_max_maand']} per maand levert. Of dat kan, staat niet in de data. "
+                   if te_veel else "")
+                + "Het contract met L05 loopt tot januari 2028. De keuze raakt de marge, niet de ketel of de ploeg.",
+                "oranje" if te_veel else "groen"), unsafe_allow_html=True)
+            onder(f"Prijzen: inkoop {tk['laatste']} (week 4). Behoefte: aanvraag teak (PL-TE). Risico, valuta, "
+                  "levertijd en contract: leveranciersbestand. Knop: zijbalk → 4 · Inkoop teak.")
 
         st.markdown('<div class="sectie">Meten om minder af te keuren: sensoren per stap</div>',
                     unsafe_allow_html=True)
