@@ -255,6 +255,7 @@ ADVIES = {
     "extra_fte": 0.0, "inval": 80, "meetbank_u": 0, "droog_min": 0, "vooruit": 0, "stno_stop": False,
     "afkeur_half": False, "overwerk_u": 0, "toeslag": 50, "ow_cap": 60, "vak": int(km.VAK_RIJ_KETEL),
     "k_vooruit": True, "k_aandeel": 75, "k_direct": True, "k_plan": 0.5,
+    "d_maand": None, "d_gelijk": True, "d_spreiding": 1.0, "d_piek": True, "d_piek_doel": 12, "d_piek_mw": 4,
 }
 for _k, _v in ADVIES.items():
     st.session_state.setdefault(_k, _v)
@@ -643,7 +644,8 @@ with t_hoofd[1]:
 with t_hoofd[2]:
     t_ontl, t_jaar, t_groei, t_gev = st.tabs(["Ploeg ontlasten", "Jaarkaart en kosten", "Groei", "Gevoeligheid"])
 with t_hoofd[3]:
-    t_fabr, t_klant, t_klopt, t_uitleg = st.tabs(["Hele fabriek", "Klant", "Klopt het?", "Uitleg"])
+    t_fabr, t_door, t_klant, t_klopt, t_uitleg = st.tabs(["Hele fabriek", "Doorlooptijd", "Klant", "Klopt het?",
+                                                          "Uitleg"])
 
 # ------------------------------------------------------------------ advies
 with t_adv:
@@ -998,6 +1000,125 @@ with t_jaar:
                f"€ {nl(uurloon, 2)}; met overwerktoeslag {toeslag:.0%}: € {nl(kosten_ow_uur, 2)}. "
                "Fte-kosten: bruto maandsalaris × 12,96 × 1,3 (hoorcollege week 5).")
 
+# ------------------------------------------------------------------ doorlooptijd partij
+def zet_vooruit(n):
+    st.session_state["vooruit"] = n
+
+
+with t_door:
+    intro("Welke vraag: hoe komt een partij in de drukste maanden sneller door de fabriek? "
+          "Drie maatregelen, doorgerekend met de twin-formule: wachten = spreiding × ρ/(1−ρ) × bewerkingstijd.")
+    PIEK_M = [m for m in MAANDEN if m.month in (6, 10, 11)]
+    if st.session_state.get("d_maand") not in PIEK_M:
+        st.session_state["d_maand"] = max(PIEK_M, key=lambda m: km.doorloop_partij(data, m, groei)["dagen"])
+    with st.container(border=True):
+        a0, _ = st.columns([1, 2])
+        d_maand = a0.selectbox("Piekmaand", PIEK_M, key="d_maand", format_func=lambda m: MAAND_LABEL[m])
+        c1, c2, c3 = st.columns(3)
+        d_gelijk = c1.toggle("1 · Partijen gelijkmatig vrijgeven", key="d_gelijk",
+                             help="De planner geeft partijen verspreid over de dag vrij aan afwerking en meetbank, "
+                                  "in plaats van in één golf. Kost niets, alleen een planningsafspraak.")
+        d_spr = c1.select_slider("Spreiding bij afwerking en meetbank wordt", [1.0, 1.1, 1.2, 1.3, 1.5],
+                                 key="d_spreiding", disabled=not d_gelijk, format_func=lambda v: nl(v, 1),
+                                 help="Nu: afwerking 1,5 en meetbank 3,8 (geijkt op de eventlog). 1 = gelijkmatig.")
+        d_piek = c2.toggle("2 · Startregel scherper in de piek", key="d_piek",
+                           help="Alleen in jun, okt en nov: eerder starten. In rustige maanden blijft de regel "
+                                "zoals hij is, voor de energiebesparing.")
+        d_pdoel = c2.select_slider("Start in de piek bij (tafels)", [17, 14, 12, 9, 6], key="d_piek_doel",
+                                   disabled=not d_piek)
+        d_pmw = c2.select_slider("of na (werk-uur wachten)", [8, 6, 5, 4, 2], key="d_piek_mw", disabled=not d_piek)
+        c3.markdown("**3 · Vooruitwerken bijzettafels**")
+        if vooruit:
+            c3.markdown(f"Staat aan: **{vooruit} tafels** per piekmaand vooruit (knop in de zijbalk onder "
+                        "'2 · Ketelploeg').")
+        else:
+            c3.markdown("Staat uit (knop in de zijbalk onder '2 · Ketelploeg').")
+            c3.button("Zet 50 tafels vooruit aan", on_click=zet_vooruit, args=(50,),
+                      help="Zet de knop in de zijbalk op 50 bijzettafels per piekmaand. Dat telt ook mee voor de ploeg.")
+
+    mi_d = MAANDEN.index(d_maand)
+    rho_k_nu = jaar_nu[mi_d]["rho_ketel"]
+    w_nu_okt = u_nu.kpi(10)["wachten_gem"]
+    extra_regel = u.kpi(10)["wachten_gem"] - w_nu_okt
+    sc_piek = replace(sc, piek_doel=d_pdoel, piek_max_wacht=float(d_pmw))
+    u_piek = run(data, sc_piek)
+    extra_piek = u_piek.kpi(10)["wachten_gem"] - w_nu_okt
+    j_v = km.jaar_twin(data, k_nu_vol["vulgraad"], groei, vooruit=vooruit)[mi_d]
+    last = j_v["tafels"] / jaar_nu[mi_d]["tafels"] if jaar_nu[mi_d]["tafels"] else 1.0
+
+    def dl(extra=0.0, spr=None, lf=1.0):
+        return km.doorloop_partij(data, d_maand, groei, rho_k_nu, lf, spr, extra)
+    d0 = dl()
+    d1 = dl(extra_regel)
+    d2 = dl(extra_piek if d_piek else extra_regel)
+    d3 = dl(extra_piek if d_piek else extra_regel, d_spr if d_gelijk else None)
+    d4 = dl(extra_piek if d_piek else extra_regel, d_spr if d_gelijk else None, last)
+    ws = lambda d_, n: next((x["wachten"] for x in d_["stations"] if x["station"] == n), 0.0)
+    lad_extra = u_piek.kpi(10)["ladingen"] - u.kpi(10)["ladingen"] if d_piek else 0
+    st.subheader(f"Een partij in {MAAND_LABEL[d_maand]}: {nl(d0['dagen'], 1)} → {nl(d4['dagen'], 1)} dagen")
+    st.markdown('<div class="kpis">' + "".join([
+        kpi("Doorlooptijd partij", f"{nl(d4['dagen'], 1)} d", f"{nl(d0['dagen'], 1)} d",
+            round(d4["dagen"] - d0["dagen"], 1), eenheid=" d"),
+        kpi("Wachten afwerking", f"{nl(ws(d4, 'Afwerking'), 1)} u", f"{nl(ws(d0, 'Afwerking'), 1)} u",
+            round(ws(d4, "Afwerking") - ws(d0, "Afwerking"), 1), eenheid=" u"),
+        kpi("Wachten meetbank", f"{nl(ws(d4, 'Meetbank'), 1)} u", f"{nl(ws(d0, 'Meetbank'), 1)} u",
+            round(ws(d4, "Meetbank") - ws(d0, "Meetbank"), 1), eenheid=" u"),
+        kpi("Wachten ketel", f"{nl(ws(d4, 'Ketel'), 1)} u", f"{nl(ws(d0, 'Ketel'), 1)} u",
+            round(ws(d4, "Ketel") - ws(d0, "Ketel"), 1), eenheid=" u"),
+        kpi("Drogen (procestijd)", f"{nl(d0['proces_dagen'], 2)} d", "blijft gelijk", None, voor=""),
+    ]) + "</div>", unsafe_allow_html=True)
+    toon(fg.fig_stappen([
+        ("Nu", d0["dagen"]),
+        ("Startregel<br>(scenario)", d1["dagen"] - d0["dagen"]),
+        ("Scherper<br>in de piek", d2["dagen"] - d1["dagen"]),
+        ("Gelijkmatig<br>vrijgeven", d3["dagen"] - d2["dagen"]),
+        ("Vooruitwerken<br>bijzettafels", d4["dagen"] - d3["dagen"]),
+    ], f"Doorlooptijd van één partij in {MAAND_LABEL[d_maand]}, stap voor stap", d=2))
+    onder("Oranje = langer, groen = korter, 'uit' = maatregel staat uit. Doorlooptijd = (wachten + bewerken bij "
+          f"alle stations) / 8 werkuur + {nl(d0['proces_dagen'], 2)} dag drogen (lijm, droogkamer, droogvak). "
+          "Het drogen is procestijd en blijft gelijk.")
+
+    toon(fg.fig_golf(getattr(data, "klaar_uur", {})))
+    onder("Bij de meetbank komt alles 's avonds uit het droogvak en ligt het om 8:00 tegelijk klaar: één golf. "
+          "Bij de afwerking komen de partijen rond 11:00 en 15:00. Oranje = piekuur. De groene lijn = hetzelfde "
+          "aantal partijen, gelijk verdeeld over de dag. Gelijkmatig vrijgeven = de planner houdt een deel "
+          "van de golf vast en geeft het verspreid vrij.")
+
+    c1, c2, c3 = st.columns(3)
+    _spr = {x["station"]: x["spreiding"] for x in d0["stations"]}
+    c1.markdown(kaart("1 · Gelijkmatig vrijgeven",
+                      f"Afwerking (spreiding {nl(_spr.get('Afwerking', 1), 1)}) en meetbank (spreiding "
+                      f"{nl(_spr.get('Meetbank', 1), 1)}) hebben genoeg capaciteit, maar krijgen partijen in golven. "
+                      f"Met spreiding {nl(d_spr, 1)}: afwerking <b>{nl(ws(d0, 'Afwerking'), 1)} → "
+                      f"{nl(ws(d3, 'Afwerking'), 1)} u</b>, meetbank <b>{nl(ws(d0, 'Meetbank'), 1)} → "
+                      f"{nl(ws(d3, 'Meetbank'), 1)} u</b>. Kost niets, alleen een planningsafspraak.",
+                      "groen"), unsafe_allow_html=True)
+    c2.markdown(kaart("2 · Startregel scherper in de piek",
+                      f"De startregel kost in okt {nl(extra_regel, 1)} werk-uur extra wachten voor de ketel. "
+                      f"Start je in jun, okt en nov al bij <b>{d_pdoel} tafels of na {d_pmw} u</b>, dan wordt dat "
+                      f"{nl(extra_piek, 1)} u. Prijs: <b>{lad_extra:+d} ladingen</b> in okt "
+                      f"(± {eur(max(lad_extra, 0) * km.ENERGIE_PER_LADING * 3)} per jaar voor drie piekmaanden). "
+                      "Let op: alleen de max wachttijd verlagen helpt nauwelijks; de doelvulling moet ook omlaag.",
+                      ""), unsafe_allow_html=True)
+    c3.markdown(kaart("3 · Vooruitwerken bijzettafels",
+                      (f"{vooruit} bijzettafels in rustige maanden maken: in {MAAND_LABEL[d_maand]} "
+                       f"{(1 - last):.0%} minder werk. Wachten ketel <b>{nl(ws(d3, 'Ketel'), 1)} → {nl(ws(d4, 'Ketel'), 1)} u</b>; "
+                       "ook afwerking en meetbank krijgen minder."
+                       if vooruit else "Staat uit. Zet hem aan om te zien wat het scheelt."), "paars"),
+                unsafe_allow_html=True)
+    st.markdown(kaart("Wat je erbij zegt",
+                      "Gelijkmatig vrijgeven is een schatting met de twin-formule: hoe goed het lukt, hangt af van "
+                      "hoe strak de planner kan verdelen. De startregel in de piek is gesimuleerd op oktober 2026 "
+                      "(de enige piekmaand met eventlog) en voor jun en nov hetzelfde aangenomen. Voor de klant zit "
+                      "de grootste winst ergens anders: in de stilstand vóór de partij (tabblad Klant)."),
+                unsafe_allow_html=True)
+    with st.expander("Per station: wachten nu en met de maatregelen (werk-uren)"):
+        tabel(pd.DataFrame([{
+            "Station": a["station"], "Bewerken (u)": round(a["bewerken"], 2),
+            "Spreiding nu": round(a["spreiding"], 2), "Wachten nu (u)": round(a["wachten"], 2),
+            "Spreiding nieuw": round(b["spreiding"], 2), "Wachten nieuw (u)": round(b["wachten"], 2)}
+            for a, b in zip(d0["stations"], d4["stations"])]))
+
 # ------------------------------------------------------------------ klant
 with t_klant:
     intro("Welke vraag: hoe krijgt de klant zijn tafels sneller? De echte winst zit niet in de ketel, "
@@ -1237,6 +1358,7 @@ beschikbare uren (blad Beschikbaar) plus de knoppen voor mensen.
 - **Hele fabriek**: de getallen uit week 4 (teak, afkeur, ST-NO, BT-EI) en wat ze met de ketel te maken hebben. **Scenario's** en **A tegenover B**: startregels vergelijken.
 - **Ketel per dag**: elke lading, en dag voor dag afspelen hoe Rij ketel volloopt.
 - **Jaarkaart en kosten**: bezetting per maand en het beslismoment overwerk of extra operator.
+- **Doorlooptijd**: hoe een partij in de piek sneller door de fabriek gaat: gelijkmatig vrijgeven, startregel scherper in de piek, vooruitwerken bijzettafels.
 - **Klant**: waar de levertijd van een order zit (stilstand vóór de partij) en wat vooruitwerken op A-artikelen en direct inplannen opleveren.
 - **Groei**: groei met een bandbreedte (10 simulaties per stap). **Gevoeligheid**: welke aanname het meest uitmaakt.
 - **Optimaliseren**: de beste startregel binnen een grens voor het wachten. **Klopt het?**: simulatie tegenover de data.

@@ -62,6 +62,9 @@ class Data:
     klopt_het: list = field(default_factory=list)     # blad KloptHet deel A (twin vs eventlog per station)
     wk4: dict = field(default_factory=dict)           # data van het directiedashboard (opdracht 4)
     partij_tijden: list = field(default_factory=list)  # alle partijen: code, start eerste stap, einde laatste stap
+    twin_stations: dict = field(default_factory=dict)  # (jaar, maand) -> station -> rho, L, M, N, K (Twin-blad)
+    procestijd_u: float = 66.0                        # lijm + droogkamer + droogvak (klokuren, zonder mensen)
+    klaar_uur: dict = field(default_factory=dict)      # station -> uren waarop partijen klaar komen (eventlog)
 
 
 def _rows(wb, naam):
@@ -93,6 +96,12 @@ def lees_data(pad: str) -> Data:
           "start": min(x[I["Start"]] for x in st_.values()), "einde": max(x[I["Einde"]] for x in st_.values()),
           "compleet": "Afkortzaag" in st_ and "Meetbank" in st_}
          for nr, st_ in per.items()), key=lambda p: p["einde"])
+    klaar_uur = {"Afwerking": [], "Meetbank": []}
+    for st_ in per.values():
+        for stat, vorige in (("Afwerking", "Droogkamer"), ("Meetbank", "Droogvak lak")):
+            if stat in st_ and vorige in st_:
+                e = st_[vorige][I["Einde"]]
+                klaar_uur[stat].append(e.hour + e.minute / 60)
     partijen = []
     echte_start = {}
     for nr, stappen in per.items():
@@ -119,9 +128,14 @@ def lees_data(pad: str) -> Data:
     # twin per maand: ketel (lading) en ketelploeg (mensen)
     h, rows = _rows(wb, "Twin")
     maanden = {}
+    twin_st = {}
     for r in rows:
         if not isinstance(r[0], datetime):
             continue
+        if isinstance(r[11], (int, float)):
+            twin_st.setdefault((r[0].year, r[0].month), {})[r[1]] = {
+                "rho": float(r[8]), "L": float(r[11]), "M": float(r[12] or 1.0),
+                "N": float(r[13]) if isinstance(r[13], (int, float)) else None, "K": float(r[10])}
         if r[1] == "Ketel":
             m = maanden.setdefault(r[0], {"maand": r[0]})
             m["tafels"] = r[4]
@@ -148,6 +162,11 @@ def lees_data(pad: str) -> Data:
                "uit_voorraad": r[I["Direct uit voorraad?"]] == 1, "op_tijd": r[I["Op tijd?"]] == 1}
               for r in rows if r[0]]
 
+    proces = 0.0
+    for r in wb["Parameters"].iter_rows(min_row=14, max_row=16, values_only=True):
+        if isinstance(r[1], (int, float)):
+            proces += float(r[1])
+
     klopt = []
     for r in wb["KloptHet"].iter_rows(min_row=6, max_row=11, values_only=True):
         if r[1] and isinstance(r[4], (int, float)) and isinstance(r[7], (int, float)):
@@ -164,7 +183,7 @@ def lees_data(pad: str) -> Data:
         with open(wk4_pad, encoding="utf-8") as f:
             wk4 = json.load(f)
     return Data(partijen, feest, echt, [maanden[k] for k in sorted(maanden)], sal,
-                echte_start, vloer, orders, klopt, wk4, partij_tijden)
+                echte_start, vloer, orders, klopt, wk4, partij_tijden, twin_st, proces or 66.0, klaar_uur)
 
 
 # ---------------------------------------------------------------- werkuren
@@ -209,6 +228,9 @@ class Scenario:
     seed: int = 11
     nood_wacht: float = 24.0     # vangnet: oudste partij wacht zo lang (werk-uren) -> die houtsoort gaat
                                  # als eerste, mits het minimum er ligt (0 = uit). 24 werk-uur = 3 werkdagen
+    piek_doel: int = -1          # in piekmaanden een andere doelvulling (-1 = zelfde als altijd)
+    piek_max_wacht: float = -1.0  # in piekmaanden een andere max wachttijd (-1 = zelfde als altijd)
+    piek_maanden: tuple = (6, 10, 11)
 
     def label(self):
         return self.naam
@@ -366,10 +388,13 @@ def _kies(wacht, nu, sc: Scenario, feest, overwerk):
     if overwerk:
         kand = [k for k in kand if k[1] >= sc.overwerk_alleen_bij]
         return max(kand, key=lambda k: (k[1], k[2]))[0] if kand else None
-    vol = [k for k in kand if k[1] >= sc.doel_tafels]
+    piek = nu.month in sc.piek_maanden
+    doel = sc.piek_doel if piek and sc.piek_doel >= 0 else sc.doel_tafels
+    mw = sc.piek_max_wacht if piek and sc.piek_max_wacht >= 0 else sc.max_wacht
+    vol = [k for k in kand if k[1] >= max(doel, sc.min_tafels)]
     if vol:
         return max(vol, key=lambda k: (k[1], k[2]))[0]
-    lang = [k for k in kand if k[2] >= sc.max_wacht and sc.max_wacht > 0]
+    lang = [k for k in kand if k[2] >= mw and mw > 0]
     if lang:
         return max(lang, key=lambda k: (k[2], k[1]))[0]
     return None
@@ -616,6 +641,41 @@ def klant_doorloop(data: Data, extra_ketel_dagen: float = 0.0, a_codes=(), aande
                  lt_voorraad=lt_vr)
         res.append(r)
     return res, lt_vr
+
+
+def doorloop_partij(data: Data, maand, groei: float = 0.0, rho_ketel=None, last_factor: float = 1.0,
+                    spreiding_doel=None, ketel_extra_u: float = 0.0):
+    """Doorlooptijd van één partij in een maand met de twin-formule (blad Twin, kolommen N en P):
+    per station wachten = spreiding x rho/(1-rho) x bewerkingstijd (ketel + het wachten op een volle lading),
+    in dagen: (wachten + bewerken) / 8 werkuur + (lijm + droogkamer + droogvak) / 24.
+    - rho_ketel: bezetting ketel (uit de jaar-twin); None = zoals in de Excel-twin
+    - last_factor: tafels in deze maand t.o.v. zonder vooruitwerken (minder werk op alle stations)
+    - spreiding_doel: gelijkmatig vrijgeven bij afwerking en meetbank (spreiding hoogstens dit getal)
+    - ketel_extra_u: extra wachten voor de ketel door de startregel (werk-uren, uit de simulatie)"""
+    rijen = (getattr(data, "twin_stations", {}) or {}).get((maand.year, maand.month), {})
+    uit, totaal = [], 0.0
+    for naam, r in rijen.items():
+        L, M = r["L"], r["M"]
+        if naam == "Afkortzaag":                         # eerste station: partij start hier, geen rij
+            wacht = 0.0
+        else:
+            rho = r["rho"] * (1 + groei) * last_factor
+            if naam == "Ketel" and rho_ketel is not None:
+                rho = rho_ketel * last_factor
+            if spreiding_doel is not None and naam in ("Afwerking", "Meetbank"):
+                M = min(M, spreiding_doel)
+            if rho >= 1:
+                wacht = float("inf")
+            else:
+                wacht = M * rho / (1 - rho) * L
+                if naam == "Ketel":
+                    rho0 = r["rho"]
+                    batch = (r["N"] or 0.0) - r["M"] * rho0 / (1 - rho0) * L   # wachten op een volle lading
+                    wacht += batch / ((1 + groei) * last_factor) + ketel_extra_u
+        uit.append({"station": naam, "wachten": wacht, "bewerken": L, "spreiding": M})
+        totaal += wacht + L
+    proces = getattr(data, "procestijd_u", 66.0)
+    return {"stations": uit, "werkuren": totaal, "dagen": totaal / 8 + proces / 24, "proces_dagen": proces / 24}
 
 
 # ---------------------------------------------------------------- hele fabriek (week 4)

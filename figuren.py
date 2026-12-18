@@ -412,3 +412,48 @@ def fig_klant(nu, nieuw, titel=""):
     fig.update_layout(barmode="stack")
     fig.update_xaxes(title="gemiddelde levertijd (kalenderdagen)", range=[0, max(sum(r[1].values()) for r in rijen) * 1.18])
     return fig
+
+
+def fig_stappen(stappen, titel="", eenheid="dagen", d=1):
+    """waterval: eerste = beginstand, daarna verschillen (negatief = beter), eindstand erbij"""
+    x = [s[0] for s in stappen] + ["Nieuw"]
+    v = [s[1] for s in stappen]
+    eind = sum(v)
+    tekst = [f"{nl(v[0], d)} {eenheid}"] + [("uit" if abs(a) < 0.005 else f"{'+' if a > 0 else '−'}{nl(abs(a), d)}")
+                                             for a in v[1:]] + [f"{nl(eind, d)} {eenheid}"]
+    fig = go.Figure(go.Waterfall(
+        x=x, y=v + [None], measure=["absolute"] + ["relative"] * (len(v) - 1) + ["total"],
+        text=tekst, textposition="outside", cliponaxis=False,
+        increasing=dict(marker_color=SLECHT), decreasing=dict(marker_color=GOED),
+        totals=dict(marker_color=ACCENT), connector=dict(line=dict(color="#cccccc", width=1)),
+        hovertemplate="%{x}: %{text}<extra></extra>"))
+    _opmaak(fig, titel, hoogte=360, legenda=False)
+    lo = min(v[0], eind) * 0.8
+    fig.update_yaxes(title=eenheid, range=[lo, max(v[0], eind, max(sum(v[:i + 1]) for i in range(len(v)))) * 1.06])
+    return fig
+
+
+def fig_golf(klaar_uur, begin=8, eind=16):
+    """Wanneer komen partijen klaar voor afwerking en meetbank? Klaar buiten de dienst = klaar bij begin dienst."""
+    fig = make_subplots(rows=1, cols=2, subplot_titles=("Afwerking (na de droogkamer)", "Meetbank (na het droogvak)"),
+                        horizontal_spacing=0.08)
+    uren = list(range(begin, eind + 1))
+    for i, st in enumerate(("Afwerking", "Meetbank"), start=1):
+        tel = {u: 0 for u in uren}
+        for h in klaar_uur.get(st, []):
+            u = int(h)
+            tel[u if begin <= u <= eind else begin] += 1
+        n = sum(tel.values())
+        fig.add_bar(x=[f"{u:02d}:00" for u in uren], y=[tel[u] for u in uren], name="nu: klaar in dit uur",
+                    marker_color=[SLECHT if tel[u] > n / len(uren) * 1.5 else GRIJS for u in uren],
+                    showlegend=i == 1, row=1, col=i,
+                    hovertemplate="%{x}: %{y} partijen<extra>nu</extra>")
+        fig.add_scatter(x=[f"{u:02d}:00" for u in uren], y=[n / len(uren)] * len(uren), mode="lines",
+                        line=dict(color=GOED, width=3, dash="dash"), name="gelijkmatig vrijgegeven",
+                        showlegend=i == 1, row=1, col=i,
+                        hovertemplate="gelijkmatig: %{y:.1f} per uur<extra></extra>")
+    _opmaak(fig, "Partijen komen in golven: aantal partijen dat klaar komt per uur van de dienst (sep-okt)", hoogte=340)
+    fig.update_yaxes(title="partijen", col=1)
+    fig.update_annotations(font=dict(size=12, color=TEKST))
+    fig.update_layout(legend=dict(y=-0.18, yanchor="top"), margin=dict(t=60, b=40))
+    return fig
