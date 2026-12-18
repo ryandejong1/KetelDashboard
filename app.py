@@ -31,8 +31,12 @@ STANDAARD_PAD = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 
 
 @st.cache_resource(show_spinner="Data uit de Excel-twin inlezen…")
-def laad(pad):
+def laad(pad, versie=None):
+    # versie = tijdstip van ketel_model.py: na een nieuwe upload wordt de data opnieuw ingelezen
     return km.lees_data(pad)
+
+
+MODEL_VERSIE = os.path.getmtime(km.__file__)
 
 
 @st.cache_resource(show_spinner=False, max_entries=200)
@@ -274,7 +278,7 @@ if not os.path.exists(pad):
     st.error(f"Bestand niet gevonden: {pad}. Zet Groep11_Twin_Tafelfabriek.xlsx naast app.py "
              "of vul het pad in de zijbalk in.")
     st.stop()
-data = laad(pad)
+data = laad(pad, MODEL_VERSIE)
 
 keuze = st.sidebar.selectbox("Scenario", list(km.PRESETS) + ["Eigen instelling"], key="scenario",
                              help="0 = de huidige werkwijze, nagebootst en gecontroleerd op de data. "

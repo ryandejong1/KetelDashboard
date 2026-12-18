@@ -599,7 +599,7 @@ def klant_doorloop(data: Data, extra_ketel_dagen: float = 0.0, a_codes=(), aande
             r.update(lt_nieuw=lt, op_tijd_nieuw=float(o["op_tijd"]), stil_nieuw=0.0)
             res.append(r)
             continue
-        kand = [p for p in data.partij_tijden if p["code"] == o["code"]
+        kand = [p for p in getattr(data, "partij_tijden", []) if p["code"] == o["code"]
                 and p["einde"] <= o["klaar"] + timedelta(hours=1)]
         p = kand[-1] if kand else None
         if p:
