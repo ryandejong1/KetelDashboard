@@ -297,7 +297,7 @@ with st.sidebar.expander("1 · Startregel van de ketel", expanded=eigen):
     if not eigen:
         st.markdown(f"**{basis.naam}**  \nminimaal {basis.min_tafels} tafels · start bij {basis.doel_tafels} tafels"
                     + (f" · of na {basis.max_wacht:g} werk-uur" if basis.max_wacht else "")
-                    + (f" · vangnet: na {basis.nood_wacht:g} werk-uur altijd, ook met 1 of 2 tafels" if basis.nood_wacht else "")
+                    + (f" · vangnet: na {basis.nood_wacht:g} werk-uur gaat die houtsoort voor (minimum blijft 3)" if basis.nood_wacht else "")
                     + f" · startmomenten {', '.join(f'{int(t):02d}:00' for t in basis.starttijden)}")
         st.caption("Kies bij Scenario 'Eigen instelling' om de startregel zelf te zetten.")
     else:
@@ -309,11 +309,12 @@ with st.sidebar.expander("1 · Startregel van de ketel", expanded=eigen):
         max_w = st.slider("…of als de oudste partij … werk-uren wacht (0 = nooit)", 0, 40, key="max_w",
                           help="Vangnet: wacht de oudste partij langer dan dit, dan start de ketel toch "
                                "(mits het minimum er ligt). 8 werk-uur = 1 werkdag.")
-        nood_w = st.slider("Vangnet: na … werk-uren altijd starten, ook onder het minimum (0 = uit)", 0, 64,
+        nood_w = st.slider("Vangnet: na … werk-uren gaat die houtsoort voor (0 = uit)", 0, 64,
                            step=8, key="nood_w",
-                           help="Zonder vangnet kunnen 1 of 2 tafels van een houtsoort in theorie voor altijd "
-                                "blijven liggen, omdat het minimum van 3 nooit gehaald wordt. Met het vangnet gaat "
-                                "een partij die zo lang wacht altijd als eerste mee. 24 werk-uur = 3 werkdagen.")
+                           help="Wacht de oudste partij van een houtsoort zo lang, dan gaat die houtsoort bij het "
+                                "volgende startmoment als eerste de ketel in, vóór een vollere houtsoort. Het minimum "
+                                "van 3 tafels blijft gelden: 1 of 2 tafels wachten tot er een derde bij komt. "
+                                "24 werk-uur = 3 werkdagen.")
         tijden = st.multiselect("Startmomenten binnen de dienst", ["07:00", "11:00"], key="tijden",
                                 help="Momenten waarop de ketel-voorman beslist. Een lading duurt 4 uur "
                                      "(dienst L2: 07:00-15:30).")
@@ -541,7 +542,7 @@ if presentatie:
         c[1].markdown(kaart("2 · Doelvulling", "Meteen starten zodra een houtsoort <b>17 tafels</b> heeft.", "groen"),
                       unsafe_allow_html=True)
         c[2].markdown(kaart("3 · Vangnet", "Wacht de oudste partij <b>8 werk-uur</b>, dan toch starten. "
-                            "Na <b>24 werk-uur</b> (3 werkdagen) altijd, ook met 1 of 2 tafels: niets blijft liggen."),
+                            "Na <b>24 werk-uur</b> (3 werkdagen) gaat die houtsoort als eerste. Altijd minimaal 3 tafels."),
                       unsafe_allow_html=True)
         toon(fg.fig_scenarios(
             [{"naam": nm, **run(data, replace(p, groei=groei)).kpi()} for nm, p in km.PRESETS.items()],
@@ -663,8 +664,8 @@ with t_adv:
     regel = (f"Start pas bij minimaal <b>{sc.min_tafels} tafels</b> van één houtsoort, meteen bij "
              f"<b>{sc.doel_tafels} tafels</b>"
              + (f", anders zodra de oudste partij <b>{sc.max_wacht:g} werk-uur</b> wacht." if sc.max_wacht else ".")
-             + (f" Vangnet: na <b>{sc.nood_wacht:g} werk-uur</b> gaat een partij altijd mee, ook met 1 of 2 tafels."
-                if sc.nood_wacht else " <b>Geen vangnet</b>: 1 of 2 tafels kunnen blijven liggen."))
+             + (f" Vangnet: wacht een partij <b>{sc.nood_wacht:g} werk-uur</b>, dan gaat die houtsoort als eerste. "
+                "Het minimum van 3 tafels geldt altijd." if sc.nood_wacht else " <b>Geen vangnet.</b>"))
     c1.markdown(kaart("De startregel", regel), unsafe_allow_html=True)
     c2.markdown(kaart("Ketel als machine",
                       f"Drukste maand {piek_k['label']}: <b>{piek_k['rho_ketel']:.0%}</b> (nu {piek_k_nu['rho_ketel']:.0%}). "
@@ -1090,9 +1091,9 @@ ketel-voorman per houtsoort hoeveel tafels er wachten, en past de **startregel**
 
 1. Minder dan het **minimum** (standaard 3 tafels van één houtsoort)? Dan nooit starten.
 2. Heeft een houtsoort de **doelvulling**? Dan starten met de houtsoort met de meeste tafels.
-0. **Vangnet** (gaat voor alles): wacht een partij langer dan de **noodgrens** (standaard 24 werk-uur =
-   3 werkdagen)? Dan gaat die houtsoort altijd mee, ook met maar 1 of 2 tafels. Zonder dit vangnet kon
-   zo'n kleine partij in theorie voor altijd blijven liggen.
+0. **Vangnet** (gaat voor de andere regels): wacht de oudste partij van een houtsoort langer dan de
+   **noodgrens** (standaard 24 werk-uur = 3 werkdagen) én liggen er minstens 3 tafels? Dan gaat die houtsoort
+   als eerste, ook als een andere houtsoort voller is. Het minimum van 3 tafels geldt dus altijd.
 3. Anders: wacht de oudste partij langer dan **max wachten**? Dan toch starten.
 4. De lading wordt gevuld met de oudste partijen eerst, tot 24 tafels. Partijen worden niet gesplitst.
    Een lading duurt 4 uur, de ketel is daarna weer vrij.
@@ -1128,9 +1129,11 @@ beschikbare uren (blad Beschikbaar) plus de knoppen voor mensen.
   ketel-uren, maar geen mensuren; daarvoor zijn de maatregelen op 'Ploeg ontlasten'.
 - **Er zijn waarschijnlijk nog betere oplossingen.** Bijvoorbeeld de droogkamer-route (minuten eerst meten) of de
   planning van de hele fabriek op ABC (week 4). De basis staat; de rest is vervolgwerk.
-- **Vangnet toegevoegd.** De eerste versie van de startregel had geen grens als er maar 1 of 2 tafels lagen. Nu wel:
-  na 24 werk-uur gaat zo'n partij altijd mee. In sep-okt verandert dat niets aan scenario 2 (de langste wachttijd
-  was al 24 werk-uur), maar bij groei of een strenger minimum voorkomt het dat partijen blijven liggen.
+- **Vangnet, met behoud van het minimum.** Na 24 werk-uur gaat een houtsoort voor, maar alleen met minstens 3
+  tafels. Zo verdringt een volle houtsoort een oudere nooit eindeloos. Wat overblijft: 1 of 2 tafels van een
+  houtsoort wachten tot er een derde bij komt. In sep-okt duurde dat hoogstens 24 werk-uur (3 werkdagen), maar
+  een harde grens is er niet. Vervolg: planning maakt bij zo'n kleine partij er tafels van dezelfde houtsoort bij
+  (bijvoorbeeld bijzettafels voor de voorraad), zodat het minimum wordt gehaald.
 
 ### Aannames
 - Energie: € 65 per lading (ketelladingen.csv), vol of niet.
